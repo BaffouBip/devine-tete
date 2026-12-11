@@ -25,28 +25,28 @@ export function ImageLightbox({ imageDataUrl, pseudo, label, onClose }: ImageLig
       aria-modal="true"
       data-testid="image-lightbox"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[90vh] max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-slate-900 shadow-2xl"
+        className="relative flex max-h-[90vh] max-w-3xl flex-col overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900 shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>
-            <p className="text-sm font-bold text-white">Carte de {pseudo}</p>
-            {label && <p className="text-xs text-cyan-300">{label}</p>}
+            <p className="text-sm font-bold text-zinc-100">Carte de {pseudo}</p>
+            {label && <p className="text-xs text-zinc-300">{label}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer le zoom"
-            className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 transition hover:bg-white/15 hover:text-white"
+            className="rounded-xl border border-zinc-800 bg-zinc-950 p-2 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex items-center justify-center bg-slate-950/70 p-4">
+        <div className="flex items-center justify-center bg-zinc-950 p-4">
           <img
             src={imageDataUrl}
             alt={`Carte de ${pseudo}`}

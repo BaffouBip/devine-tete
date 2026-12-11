@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, LogOut, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Check, Copy, LogOut, Volume2, VolumeX } from 'lucide-react';
 import type { GamePhase } from '../types/game';
 
 interface HeaderProps {
@@ -33,16 +33,19 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-slate-900/75 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 via-cyan-500 to-emerald-500 shadow-lg shadow-violet-500/20">
-            <Sparkles className="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <span className="text-lg font-bold tracking-tight text-white">Devine-Tête</span>
+        <div className="flex items-center gap-3">
+          <img
+            src="./logo-baffou.jpg"
+            alt="Axolotl Baffou"
+            data-testid="brand-logo"
+            className="h-10 w-10 rounded-xl border border-zinc-800 bg-black object-cover shadow-sm"
+          />
+          <div className="flex items-center gap-2">
+            <span className="text-lg font-bold tracking-tight text-zinc-100">Devine-Tête</span>
             {roomCode && roundNumber && phase !== 'LOBBY' && (
-              <span className="ml-2 hidden rounded-full border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-200 sm:inline-block">
+              <span className="hidden rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs font-medium text-zinc-300 sm:inline-block">
                 Manche {roundNumber}
               </span>
             )}
@@ -55,13 +58,13 @@ export function Header({
               type="button"
               onClick={handleCopyCode}
               title="Copier le code de la salle"
-              className="flex items-center gap-1.5 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold tracking-wider text-cyan-200 transition hover:border-cyan-400/50 hover:bg-cyan-500/20 sm:text-sm"
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs font-semibold tracking-wider text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800 sm:text-sm"
             >
               <span>{roomCode}</span>
               {copiedCode ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
               ) : (
-                <Copy className="h-3.5 w-3.5 opacity-80" />
+                <Copy className="h-3.5 w-3.5 text-zinc-400" />
               )}
             </button>
           )}
@@ -72,9 +75,13 @@ export function Header({
             aria-label={isMuted ? 'Activer les effets sonores' : 'Couper les effets sonores'}
             title={isMuted ? 'Activer le son' : 'Couper le son'}
             data-testid="mute-toggle-btn"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-zinc-100"
           >
-            {isMuted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
+            {isMuted ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4" />
+            )}
           </button>
 
           {roomCode && onLeaveRoom && (
@@ -82,7 +89,7 @@ export function Header({
               type="button"
               onClick={onLeaveRoom}
               data-testid="leave-room-btn"
-              className="flex items-center gap-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:border-rose-400/50 hover:bg-rose-500/20 sm:text-sm"
+              className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-200 sm:text-sm"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">Quitter</span>

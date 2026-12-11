@@ -51,26 +51,26 @@ export function GameBoardScreen({
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 pb-20 sm:px-6">
       {/* Bandeau d'état de la manche */}
-      <section className="flex flex-col justify-between gap-4 rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg backdrop-blur-xl sm:flex-row sm:items-center sm:px-6">
+      <section className="flex flex-col justify-between gap-4 rounded-3xl border border-zinc-800 bg-zinc-900/75 p-4 shadow-lg sm:flex-row sm:items-center sm:px-6">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-200">
             <HelpCircle className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-bold text-white sm:text-lg">
+            <h1 className="text-base font-bold text-zinc-100 sm:text-lg">
               À vous de deviner !
             </h1>
-            <p className="text-xs text-slate-300 sm:text-sm">
+            <p className="text-xs text-zinc-400 sm:text-sm">
               Posez des questions à voix haute. Cliquez sur{' '}
-              <strong className="text-emerald-300">« Trouvé ! »</strong> quand un joueur devine sa
+              <strong className="text-zinc-100">« Trouvé ! »</strong> quand un joueur devine sa
               carte (cliquez sur une image pour l&apos;agrandir).
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs font-semibold text-slate-200">
-            <Award className="h-4 w-4 text-amber-400" />
+          <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-zinc-200">
+            <Award className="h-4 w-4 text-zinc-300" />
             <span>
               {resolvedCount} / {connectedPlayers.length} cartes trouvées
             </span>
@@ -81,7 +81,7 @@ export function GameBoardScreen({
               type="button"
               onClick={onEndRoundToResults}
               data-testid="end-round-btn"
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:from-amber-400 hover:to-orange-400"
+              className="inline-flex items-center gap-2 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-bold text-zinc-950 shadow-sm transition hover:bg-white"
             >
               <Trophy className="h-4 w-4" />
               <span>Clôturer la manche</span>

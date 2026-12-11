@@ -93,21 +93,18 @@ export function HomeScreen({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
       {/* Bannière héro */}
       <section className="text-center">
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/10 px-3.5 py-1 text-xs font-medium text-violet-200">
-          <span>100 % gratuit • Sans inscription • Multijoueur temps réel</span>
-        </div>
-        <h1 className="bg-gradient-to-r from-white via-cyan-100 to-violet-200 bg-clip-text text-4xl font-extrabold tracking-tight text-transparent sm:text-5xl">
+        <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
           Qui suis-je ? / Devine-Tête
         </h1>
-        <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-300 sm:text-base">
-          Le célèbre jeu du Post-it sur le front, réinventé avec vos propres images, mèmes et photos.
-          Créez une salle en un clic et jouez entre amis depuis n&apos;importe où !
+        <p className="mx-auto mt-3 max-w-2xl text-sm text-zinc-400 sm:text-base">
+          Le célèbre jeu du Post-it sur le front avec vos propres images, mèmes et photos. Créez
+          une salle en un clic et jouez entre amis depuis n&apos;importe où.
         </p>
       </section>
 
       {/* Bannière de récupération en cas de rafraîchissement accidentel */}
       {restorableSession && (
-        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 backdrop-blur-md sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:flex-row sm:items-center">
           <div className="text-sm text-amber-100">
             <p className="font-semibold">
               {restorableSession.role === 'host'
@@ -125,7 +122,7 @@ export function HomeScreen({
               type="button"
               disabled={isConnecting}
               onClick={handleRestoreSession}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {restorableSession.role === 'host' ? 'Rouvrir la salle' : 'Rejoindre la salle'}
@@ -133,7 +130,7 @@ export function HomeScreen({
             <button
               type="button"
               onClick={onDismissSession}
-              className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/10"
+              className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
             >
               Ignorer
             </button>
@@ -146,7 +143,7 @@ export function HomeScreen({
         <div
           role="alert"
           data-testid="home-error-alert"
-          className="flex items-start justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/15 p-4 text-sm text-rose-100 backdrop-blur-md"
+          className="flex items-start justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/15 p-4 text-sm text-rose-100"
         >
           <div className="flex items-start gap-2.5">
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
@@ -167,11 +164,11 @@ export function HomeScreen({
       )}
 
       {/* Champ Pseudo */}
-      <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-5 shadow-xl backdrop-blur-xl sm:p-6">
-        <label htmlFor="pseudo-input" className="block text-sm font-semibold text-slate-200">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 shadow-xl sm:p-6">
+        <label htmlFor="pseudo-input" className="block text-sm font-semibold text-zinc-200">
           Votre pseudo <span className="text-rose-400">*</span>
         </label>
-        <p className="mt-0.5 text-xs text-slate-400">
+        <p className="mt-0.5 text-xs text-zinc-400">
           Entre 2 et 20 caractères. Visible par tous les joueurs de la salle.
         </p>
         <input
@@ -186,7 +183,7 @@ export function HomeScreen({
             if (localError) setLocalError(null);
           }}
           placeholder="Ex : Alice, CapitaineNemo..."
-          className="mt-2.5 w-full rounded-xl border border-white/15 bg-slate-950/70 px-4 py-3 text-base text-white placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/25 disabled:opacity-60"
+          className="mt-2.5 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-3 text-base text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-zinc-400 focus:ring-1 focus:ring-zinc-400/30 disabled:opacity-60"
         />
       </div>
 
@@ -195,22 +192,22 @@ export function HomeScreen({
         {/* Créer une salle */}
         <form
           onSubmit={handleCreateSubmit}
-          className="flex flex-col justify-between rounded-2xl border border-violet-400/25 bg-slate-900/65 p-6 shadow-xl backdrop-blur-xl"
+          className="flex flex-col justify-between rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 shadow-xl"
         >
           <div>
             <div className="mb-3 flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100">
                 <PlusCircle className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-lg font-bold text-white">Créer une salle</h2>
-                <p className="text-xs text-slate-400">Vous serez l&apos;hôte de la partie</p>
+                <h2 className="text-lg font-bold text-zinc-100">Créer une salle</h2>
+                <p className="text-xs text-zinc-400">Vous serez l&apos;hôte de la partie</p>
               </div>
             </div>
 
             <label
               htmlFor="create-room-code-input"
-              className="mt-4 block text-xs font-medium uppercase tracking-wider text-slate-400"
+              className="mt-4 block text-xs font-medium uppercase tracking-wider text-zinc-400"
             >
               Clé de la salle (personnalisable)
             </label>
@@ -224,7 +221,7 @@ export function HomeScreen({
                 disabled={isConnecting}
                 onChange={(e) => setCreateCode(e.target.value.toUpperCase())}
                 placeholder="EX : LION-482"
-                className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-3.5 py-2.5 font-mono text-sm font-semibold tracking-wider text-violet-200 placeholder-slate-500 outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-400/25 disabled:opacity-60"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-sm font-semibold tracking-wider text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-zinc-400 focus:ring-1 focus:ring-zinc-400/30 disabled:opacity-60"
               />
               <button
                 type="button"
@@ -232,7 +229,7 @@ export function HomeScreen({
                 onClick={() => setCreateCode(generateRoomCode())}
                 data-testid="regenerate-code-btn"
                 title="Générer un nouveau code"
-                className="flex shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 text-slate-300 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                className="flex shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white disabled:opacity-50"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>
@@ -243,7 +240,7 @@ export function HomeScreen({
             type="submit"
             disabled={isConnecting}
             data-testid="create-room-btn"
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:from-violet-500 hover:to-fuchsia-500 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 px-5 py-3 text-sm font-semibold text-zinc-950 shadow-sm transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isConnecting ? (
               <>
@@ -262,16 +259,16 @@ export function HomeScreen({
         {/* Rejoindre une salle */}
         <form
           onSubmit={handleJoinSubmit}
-          className="flex flex-col justify-between rounded-2xl border border-cyan-400/25 bg-slate-900/65 p-6 shadow-xl backdrop-blur-xl"
+          className="flex flex-col justify-between rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 shadow-xl"
         >
           <div>
             <div className="mb-3 flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-300">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-100">
                 <Users className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-lg font-bold text-white">Rejoindre une salle</h2>
-                <p className="text-xs text-slate-400">
+                <h2 className="text-lg font-bold text-zinc-100">Rejoindre une salle</h2>
+                <p className="text-xs text-zinc-400">
                   {urlRoomCode
                     ? 'Code pré-rempli via le lien d’invitation'
                     : 'Entrez le code partagé par l’hôte'}
@@ -281,7 +278,7 @@ export function HomeScreen({
 
             <label
               htmlFor="join-room-code-input"
-              className="mt-4 block text-xs font-medium uppercase tracking-wider text-slate-400"
+              className="mt-4 block text-xs font-medium uppercase tracking-wider text-zinc-400"
             >
               Clé de room
             </label>
@@ -294,7 +291,7 @@ export function HomeScreen({
               disabled={isConnecting}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               placeholder="EX : LION-482"
-              className="mt-1.5 w-full rounded-xl border border-white/15 bg-slate-950/70 px-3.5 py-2.5 font-mono text-sm font-semibold tracking-wider text-cyan-200 placeholder-slate-500 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/25 disabled:opacity-60"
+              className="mt-1.5 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-sm font-semibold tracking-wider text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-zinc-400 focus:ring-1 focus:ring-zinc-400/30 disabled:opacity-60"
             />
           </div>
 
@@ -302,7 +299,7 @@ export function HomeScreen({
             type="submit"
             disabled={isConnecting}
             data-testid="join-room-btn"
-            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-cyan-600/20 transition hover:from-cyan-500 hover:to-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-5 py-3 text-sm font-semibold text-zinc-100 transition hover:border-zinc-600 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isConnecting ? (
               <>
@@ -323,42 +320,42 @@ export function HomeScreen({
       {isConnecting && connectionStatusText && (
         <div
           data-testid="connection-loading-banner"
-          className="flex items-center justify-center gap-2.5 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-200"
+          className="flex items-center justify-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-200"
         >
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <Loader2 className="h-4 w-4 animate-spin text-zinc-300" />
           <span>{connectionStatusText}</span>
         </div>
       )}
 
       {/* Rappel rapide des règles */}
       <section className="grid gap-3 pt-2 sm:grid-cols-3">
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-violet-300">
-            <Users className="h-4 w-4" />
+        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
+          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-zinc-200">
+            <Users className="h-4 w-4 text-zinc-400" />
             <span>1. Salon instantané</span>
           </div>
-          <p className="text-xs leading-relaxed text-slate-400">
+          <p className="text-xs leading-relaxed text-zinc-400">
             De 2 à 8 joueurs (idéal entre 2 et 5). Partagez simplement le lien d&apos;invitation.
           </p>
         </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-cyan-300">
-            <Images className="h-4 w-4" />
+        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
+          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-zinc-200">
+            <Images className="h-4 w-4 text-zinc-400" />
             <span>2. Propositions secrètes</span>
           </div>
-          <p className="text-xs leading-relaxed text-slate-400">
-            Collez (<kbd className="rounded bg-white/10 px-1">Ctrl+V</kbd>) ou importez une image
-            pour chaque joueur : 1 seule est tirée au sort !
+          <p className="text-xs leading-relaxed text-zinc-400">
+            Collez (<kbd className="rounded bg-zinc-800 px-1 text-zinc-200">Ctrl+V</kbd>) ou
+            importez une image pour chaque joueur : 1 seule est tirée au sort.
           </p>
         </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-emerald-300">
-            <HelpCircle className="h-4 w-4" />
+        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
+          <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-zinc-200">
+            <HelpCircle className="h-4 w-4 text-zinc-400" />
             <span>3. Vote unanime</span>
           </div>
-          <p className="text-xs leading-relaxed text-slate-400">
+          <p className="text-xs leading-relaxed text-zinc-400">
             Posez des questions à l&apos;oral. Quand tout le monde clique « Trouvé ! », votre carte
-            se retourne en 3D !
+            se retourne en 3D.
           </p>
         </div>
       </section>

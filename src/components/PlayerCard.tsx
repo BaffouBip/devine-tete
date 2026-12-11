@@ -66,30 +66,30 @@ export function PlayerCard({
   return (
     <article
       data-testid={isOwnCard ? 'own-player-card' : `player-card-${player.pseudo}`}
-      className={`flex flex-col rounded-3xl border p-4 shadow-xl backdrop-blur-xl transition ${
+      className={`flex flex-col rounded-3xl border p-4 shadow-xl transition ${
         isOwnCard
-          ? 'border-violet-400/50 bg-gradient-to-b from-violet-950/60 to-slate-900/80 ring-1 ring-violet-400/30'
+          ? 'border-zinc-500/60 bg-zinc-900/90 ring-1 ring-white/10'
           : isResolved
-            ? 'border-emerald-400/35 bg-slate-900/75'
-            : 'border-white/10 bg-slate-900/70'
+            ? 'border-emerald-500/35 bg-zinc-900/80'
+            : 'border-zinc-800 bg-zinc-900/70'
       } ${!player.connected ? 'opacity-65' : ''}`}
     >
       {/* En-tête du joueur */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${player.avatarColor} text-sm font-bold text-white shadow`}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-gradient-to-br ${player.avatarColor} text-sm font-bold text-zinc-100 shadow-sm`}
           >
             {player.pseudo.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-bold text-white">{player.pseudo}</span>
+              <span className="truncate text-sm font-bold text-zinc-100">{player.pseudo}</span>
               {player.isHost && (
                 <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-label="Hôte" />
               )}
               {isOwnCard && (
-                <span className="shrink-0 rounded-md bg-violet-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-200">
+                <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-950">
                   Toi
                 </span>
               )}
@@ -107,13 +107,13 @@ export function PlayerCard({
         {player.status === 'found' && player.foundRank !== null && (
           <span
             data-testid={isOwnCard ? 'own-rank-badge' : `rank-badge-${player.pseudo}`}
-            className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-xs font-bold text-emerald-200"
+            className="shrink-0 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200"
           >
             {getRankBadge(player.foundRank)}
           </span>
         )}
         {player.status === 'surrendered' && (
-          <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200">
+          <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200">
             Révélée
           </span>
         )}
@@ -130,13 +130,13 @@ export function PlayerCard({
             {/* Dos de carte mystère (0deg) */}
             <div
               style={{ transform: 'rotateY(0deg)' }}
-              className="backface-hidden absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-violet-400/35 bg-gradient-to-br from-slate-950 via-violet-950/60 to-slate-900 p-4 text-center shadow-inner"
+              className="backface-hidden absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-zinc-700 bg-gradient-to-b from-zinc-900 to-black p-4 text-center shadow-inner"
             >
-              <div className="mb-2 flex h-16 w-16 items-center justify-center rounded-2xl border border-violet-400/35 bg-violet-500/15 shadow-lg shadow-violet-500/20">
-                <HelpCircle className="h-9 w-9 text-cyan-300" />
+              <div className="mb-2 flex h-16 w-16 items-center justify-center rounded-2xl border border-zinc-700 bg-zinc-900 shadow-sm">
+                <HelpCircle className="h-8 w-8 text-zinc-200" />
               </div>
-              <p className="text-sm font-bold text-white">Qui suis-je ?</p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="text-sm font-bold text-zinc-100">Qui suis-je ?</p>
+              <p className="mt-1 text-xs text-zinc-400">
                 Pose tes questions aux autres joueurs !
               </p>
             </div>
@@ -145,26 +145,26 @@ export function PlayerCard({
             {player.card && (
               <div
                 style={{ transform: 'rotateY(180deg)' }}
-                className="backface-hidden absolute inset-0 flex flex-col overflow-hidden rounded-2xl border border-emerald-400/45 bg-slate-950/90"
+                className="backface-hidden absolute inset-0 flex flex-col overflow-hidden rounded-2xl border border-emerald-500/40 bg-zinc-950"
               >
                 <button
                   type="button"
                   onClick={() =>
                     onZoomImage(player.card!.imageDataUrl, player.pseudo, player.card!.label)
                   }
-                  className="group relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950/70 p-2"
+                  className="group relative flex flex-1 items-center justify-center overflow-hidden bg-zinc-950 p-2"
                 >
                   <img
                     src={player.card.imageDataUrl}
                     alt={`Votre carte révélée (${player.pseudo})`}
                     className="max-h-full max-w-full rounded-lg object-contain transition duration-300 group-hover:scale-105"
                   />
-                  <span className="absolute right-2 top-2 rounded-lg bg-slate-900/80 p-1.5 text-slate-200 opacity-0 transition group-hover:opacity-100">
+                  <span className="absolute right-2 top-2 rounded-lg bg-zinc-900/90 p-1.5 text-zinc-200 opacity-0 transition group-hover:opacity-100">
                     <Maximize2 className="h-3.5 w-3.5" />
                   </span>
                 </button>
                 {player.card.label && (
-                  <div className="border-t border-white/10 bg-slate-900/90 px-3 py-1.5 text-center text-xs font-semibold text-cyan-200">
+                  <div className="border-t border-zinc-800 bg-zinc-900 px-3 py-1.5 text-center text-xs font-semibold text-zinc-200">
                     {player.card.label}
                   </div>
                 )}
@@ -174,7 +174,7 @@ export function PlayerCard({
         </div>
       ) : (
         /* Cartes des autres joueurs : toujours face ouverte */
-        <div className="flex h-52 w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950/80 sm:h-56">
+        <div className="flex h-52 w-full flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 sm:h-56">
           {player.card ? (
             <>
               <button
@@ -183,25 +183,25 @@ export function PlayerCard({
                   onZoomImage(player.card!.imageDataUrl, player.pseudo, player.card!.label)
                 }
                 title="Cliquer pour agrandir"
-                className="group relative flex flex-1 items-center justify-center overflow-hidden bg-slate-950/60 p-2"
+                className="group relative flex flex-1 items-center justify-center overflow-hidden bg-zinc-950 p-2"
               >
                 <img
                   src={player.card.imageDataUrl}
                   alt={`Carte de ${player.pseudo}`}
                   className="max-h-full max-w-full rounded-lg object-contain transition duration-300 group-hover:scale-[1.03]"
                 />
-                <span className="absolute right-2 top-2 rounded-lg bg-slate-900/85 p-1.5 text-slate-200 opacity-75 transition group-hover:opacity-100">
+                <span className="absolute right-2 top-2 rounded-lg bg-zinc-900/90 p-1.5 text-zinc-200 opacity-75 transition group-hover:opacity-100">
                   <Maximize2 className="h-3.5 w-3.5" />
                 </span>
               </button>
               {player.card.label && (
-                <div className="border-t border-white/10 bg-slate-900/90 px-3 py-1.5 text-center text-xs font-semibold text-cyan-200">
+                <div className="border-t border-zinc-800 bg-zinc-900 px-3 py-1.5 text-center text-xs font-semibold text-zinc-200">
                   {player.card.label}
                 </div>
               )}
             </>
           ) : (
-            <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+            <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
               Carte indisponible
             </div>
           )}
@@ -216,7 +216,7 @@ export function PlayerCard({
             <div className="flex items-center justify-between text-xs">
               <span
                 data-testid={`vote-count-${player.id}`}
-                className="font-medium text-slate-300"
+                className="font-medium text-zinc-300"
               >
                 {voteCount} / {player.requiredVotes} ont validé
               </span>
@@ -225,9 +225,7 @@ export function PlayerCard({
                   <span
                     key={idx}
                     className={`h-2.5 w-2.5 rounded-full transition-all ${
-                      idx < voteCount
-                        ? 'bg-emerald-400 shadow-sm shadow-emerald-400/60'
-                        : 'bg-slate-700'
+                      idx < voteCount ? 'bg-emerald-400' : 'bg-zinc-700'
                     }`}
                   />
                 ))}
@@ -242,8 +240,8 @@ export function PlayerCard({
                 data-testid={`vote-btn-${player.pseudo}`}
                 className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[0.98] ${
                   hasViewerVoted
-                    ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                    : 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 shadow-md shadow-emerald-500/20 hover:from-emerald-400 hover:to-cyan-400'
+                    ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'bg-zinc-100 text-zinc-950 shadow-sm hover:bg-white'
                 }`}
               >
                 <Check className="h-4 w-4" />
@@ -259,7 +257,7 @@ export function PlayerCard({
                     type="button"
                     onClick={() => setConfirmSurrender(true)}
                     data-testid="surrender-btn"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
                   >
                     <Flag className="h-3.5 w-3.5" />
                     <span>Abandonner / Révéler ma carte</span>
@@ -270,14 +268,14 @@ export function PlayerCard({
                       type="button"
                       onClick={onSurrenderCard}
                       data-testid="confirm-surrender-btn"
-                      className="flex-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                      className="flex-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-400"
                     >
                       Confirmer
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmSurrender(false)}
-                      className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/10"
+                      className="rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-700"
                     >
                       Annuler
                     </button>
@@ -289,13 +287,13 @@ export function PlayerCard({
         )}
 
         {player.status === 'found' && (
-          <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 py-2 text-center text-xs font-semibold text-emerald-300">
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 py-2 text-center text-xs font-semibold text-emerald-300">
             Carte trouvée !
           </div>
         )}
 
         {player.status === 'surrendered' && (
-          <div className="rounded-xl border border-amber-400/20 bg-amber-500/10 py-2 text-center text-xs font-semibold text-amber-300">
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 py-2 text-center text-xs font-semibold text-amber-300">
             Carte révélée par abandon
           </div>
         )}

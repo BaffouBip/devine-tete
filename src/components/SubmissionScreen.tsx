@@ -17,7 +17,6 @@ import {
   Loader2,
   Lock,
   Send,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import type { SubmissionProgressView } from '../types/game';
@@ -78,7 +77,7 @@ export function SubmissionScreen({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "Impossible de traiter cette image. Essayez un autre format."
+          : 'Impossible de traiter cette image. Essayez un autre format.'
       );
     } finally {
       setIsProcessingImage(false);
@@ -188,17 +187,17 @@ export function SubmissionScreen({
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
       {/* En-tête de progression */}
-      <section className="rounded-3xl border border-white/15 bg-slate-900/70 p-6 shadow-xl backdrop-blur-xl">
+      <section className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">
+            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">
               Attribution secrète des cartes
             </p>
-            <h1 className="mt-1 text-xl font-bold text-white sm:text-2xl">
+            <h1 className="mt-1 text-xl font-bold text-zinc-100 sm:text-2xl">
               Attribution en cours pour :{' '}
               <span
                 data-testid="submission-target-name"
-                className="bg-gradient-to-r from-cyan-300 to-violet-300 bg-clip-text text-transparent"
+                className="text-white underline decoration-zinc-500 underline-offset-4"
               >
                 {submission.targetPseudo}
               </span>
@@ -207,15 +206,15 @@ export function SubmissionScreen({
 
           <span
             data-testid="submission-step-counter"
-            className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-3.5 py-1.5 text-xs font-bold text-cyan-200"
+            className="rounded-full border border-zinc-700 bg-zinc-950 px-3.5 py-1.5 text-xs font-bold text-zinc-200"
           >
             Joueur {submission.currentTargetNumber} / {submission.totalTargets}
           </span>
         </div>
 
-        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-zinc-800">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-500 to-emerald-500 transition-all duration-500"
+            className="h-full rounded-full bg-zinc-100 transition-all duration-500"
             style={{ width: `${overallPercent}%` }}
           />
         </div>
@@ -225,24 +224,23 @@ export function SubmissionScreen({
       {isTarget ? (
         <section
           data-testid="target-waiting-view"
-          className="flex flex-col items-center rounded-3xl border border-violet-400/30 bg-slate-900/75 px-6 py-12 text-center shadow-2xl backdrop-blur-xl"
+          className="flex flex-col items-center rounded-3xl border border-zinc-800 bg-zinc-900/75 px-6 py-12 text-center shadow-2xl"
         >
-          <div className="relative mb-6 flex h-24 w-24 items-center justify-center rounded-3xl border border-violet-400/40 bg-gradient-to-br from-violet-600/30 to-cyan-600/30 shadow-lg shadow-violet-500/20 animate-float">
-            <EyeOff className="h-11 w-11 text-violet-200" />
-            <Sparkles className="absolute -right-2 -top-2 h-6 w-6 text-cyan-300 animate-pulse" />
+          <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-3xl border border-zinc-700 bg-zinc-950 shadow-inner animate-float">
+            <EyeOff className="h-10 w-10 text-zinc-200" />
           </div>
 
-          <h2 className="text-xl font-bold text-white sm:text-2xl">
+          <h2 className="text-xl font-bold text-zinc-50 sm:text-2xl">
             Chut ! C&apos;est ton tour d&apos;être choisi...
           </h2>
-          <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-300">
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
             Les autres joueurs choisissent secrètement qui tu vas être. Une seule de leurs
             propositions sera tirée au sort !
           </p>
 
           <div
             data-testid="submission-progress-count"
-            className="mt-8 inline-flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-950/70 px-5 py-3 text-sm font-semibold text-cyan-200"
+            className="mt-8 inline-flex items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 px-5 py-3 text-sm font-semibold text-zinc-200"
           >
             <span>
               {submission.submittedCount} / {submission.requiredCount} propositions envoyées
@@ -254,9 +252,7 @@ export function SubmissionScreen({
               <span
                 key={idx}
                 className={`h-2.5 w-8 rounded-full transition-all duration-300 ${
-                  idx < submission.submittedCount
-                    ? 'bg-emerald-400 shadow-sm shadow-emerald-400/50'
-                    : 'bg-slate-700'
+                  idx < submission.submittedCount ? 'bg-zinc-100' : 'bg-zinc-800'
                 }`}
               />
             ))}
@@ -266,22 +262,22 @@ export function SubmissionScreen({
         /* Cas B1 : Proposeur ayant déjà verrouillé sa proposition */
         <section
           data-testid="proposal-submitted-lock"
-          className="flex flex-col items-center rounded-3xl border border-emerald-400/30 bg-slate-900/75 px-6 py-12 text-center shadow-2xl backdrop-blur-xl"
+          className="flex flex-col items-center rounded-3xl border border-emerald-500/30 bg-zinc-900/75 px-6 py-12 text-center shadow-2xl"
         >
           <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
             <CheckCircle2 className="h-11 w-11" />
           </div>
-          <h2 className="text-xl font-bold text-white">
+          <h2 className="text-xl font-bold text-zinc-100">
             Proposition envoyée ✓ — En attente des autres...
           </h2>
-          <p className="mt-2 max-w-md text-sm text-slate-300">
+          <p className="mt-2 max-w-md text-sm text-zinc-400">
             Les propositions restent secrètes entre joueurs. Le tirage au sort démarre dès que tout
             le monde a validé !
           </p>
 
           <div
             data-testid="submission-progress-count"
-            className="mt-6 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-4 py-2.5 text-sm font-semibold text-emerald-300"
+            className="mt-6 inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2.5 text-sm font-semibold text-emerald-300"
           >
             <Lock className="h-4 w-4" />
             <span>
@@ -291,19 +287,19 @@ export function SubmissionScreen({
         </section>
       ) : (
         /* Cas B2 : Proposeur qui choisit son image */
-        <section className="rounded-3xl border border-white/15 bg-slate-900/75 p-6 shadow-2xl backdrop-blur-xl sm:p-7">
+        <section className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 shadow-2xl sm:p-7">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-lg font-bold text-white">
+              <h2 className="text-lg font-bold text-zinc-100">
                 Propose une identité pour {submission.targetPseudo}
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-zinc-400">
                 Personne d&apos;autre ne verra ton choix avant le tirage au sort.
               </p>
             </div>
             <span
               data-testid="submission-progress-count"
-              className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-slate-300"
+              className="rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-300"
             >
               {submission.submittedCount} / {submission.requiredCount} envoyées
             </span>
@@ -329,8 +325,8 @@ export function SubmissionScreen({
                 onClick={() => fileInputRef.current?.click()}
                 className={`group flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition ${
                   isDragging
-                    ? 'border-cyan-400 bg-cyan-500/15'
-                    : 'border-white/20 bg-slate-950/50 hover:border-violet-400/60 hover:bg-slate-950/80'
+                    ? 'border-zinc-300 bg-zinc-800/70'
+                    : 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 hover:bg-zinc-950'
                 }`}
               >
                 <input
@@ -344,24 +340,24 @@ export function SubmissionScreen({
 
                 {isProcessingImage ? (
                   <div className="flex flex-col items-center gap-3 py-4">
-                    <Loader2 className="h-9 w-9 animate-spin text-cyan-400" />
-                    <p className="text-sm font-medium text-cyan-200">
+                    <Loader2 className="h-9 w-9 animate-spin text-zinc-200" />
+                    <p className="text-sm font-medium text-zinc-200">
                       Optimisation et compression de l&apos;image...
                     </p>
                   </div>
                 ) : (
                   <>
-                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-300 transition group-hover:scale-105 group-hover:bg-violet-500/25">
+                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-200 transition group-hover:scale-105 group-hover:border-zinc-700">
                       <Upload className="h-7 w-7" />
                     </div>
-                    <p className="text-sm font-semibold text-white">
+                    <p className="text-sm font-semibold text-zinc-100">
                       Glissez une image ici ou cliquez pour importer
                     </p>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-xs text-zinc-400">
                       Galerie mobile, appareil photo, capture d&apos;écran...
                     </p>
-                    <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-1.5 text-xs font-medium text-cyan-200">
-                      <ClipboardPaste className="h-3.5 w-3.5" />
+                    <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300">
+                      <ClipboardPaste className="h-3.5 w-3.5 text-zinc-400" />
                       <span>
                         Astuce PC : collez directement avec <kbd className="font-bold">Ctrl+V</kbd> /{' '}
                         <kbd className="font-bold">Cmd+V</kbd>
@@ -372,16 +368,16 @@ export function SubmissionScreen({
               </div>
 
               {/* Séparateur */}
-              <div className="flex items-center gap-3 text-xs text-slate-500">
-                <div className="h-px flex-1 bg-white/10" />
+              <div className="flex items-center gap-3 text-xs text-zinc-500">
+                <div className="h-px flex-1 bg-zinc-800" />
                 <span>OU VIA UNE URL DIRECTE</span>
-                <div className="h-px flex-1 bg-white/10" />
+                <div className="h-px flex-1 bg-zinc-800" />
               </div>
 
               {/* Méthode 3 : URL directe */}
               <form onSubmit={handleUrlLoadClick} className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
-                  <LinkIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <LinkIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                   <input
                     type="text"
                     data-testid="image-url-input"
@@ -389,14 +385,14 @@ export function SubmissionScreen({
                     disabled={isProcessingImage}
                     onChange={(e) => setImageUrlInput(e.target.value)}
                     placeholder="https://exemple.com/image.jpg"
-                    className="w-full rounded-xl border border-white/15 bg-slate-950/70 py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 py-2.5 pl-10 pr-3.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-400"
                   />
                 </div>
                 <button
                   type="submit"
                   data-testid="load-url-btn"
                   disabled={!imageUrlInput.trim() || isProcessingImage}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-4 py-2.5 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-semibold text-zinc-100 transition hover:border-zinc-600 hover:bg-zinc-700 disabled:opacity-50"
                 >
                   <ImagePlus className="h-4 w-4" />
                   <span>Charger</span>
@@ -406,9 +402,9 @@ export function SubmissionScreen({
           ) : (
             /* Prévisualisation compressée prête à être envoyée */
             <div className="flex flex-col gap-4">
-              <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-slate-950/80 p-3">
+              <div className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 p-3">
                 <div className="flex items-center justify-between pb-2.5">
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Image prête • {previewSizeKb ?? '?'} Ko
                   </span>
@@ -419,13 +415,13 @@ export function SubmissionScreen({
                       setPreviewSizeKb(null);
                       if (fileInputRef.current) fileInputRef.current.value = '';
                     }}
-                    className="rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
                   >
                     Changer d&apos;image
                   </button>
                 </div>
 
-                <div className="flex max-h-64 items-center justify-center overflow-hidden rounded-xl bg-slate-900/70 p-2">
+                <div className="flex max-h-64 items-center justify-center overflow-hidden rounded-xl bg-zinc-900/70 p-2">
                   <img
                     data-testid="proposal-preview-img"
                     src={previewDataUrl}
@@ -438,7 +434,7 @@ export function SubmissionScreen({
               <div>
                 <label
                   htmlFor="proposal-label-input"
-                  className="block text-xs font-semibold text-slate-300"
+                  className="block text-xs font-semibold text-zinc-300"
                 >
                   Nom / Indice court (facultatif)
                 </label>
@@ -450,9 +446,9 @@ export function SubmissionScreen({
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   placeholder="Ex : Astérix, Elon Musk, Le Roi Lion..."
-                  className="mt-1.5 w-full rounded-xl border border-white/15 bg-slate-950/70 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-violet-400"
+                  className="mt-1.5 w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-zinc-400"
                 />
-                <p className="mt-1 text-[11px] text-slate-400">
+                <p className="mt-1 text-[11px] text-zinc-400">
                   Caché à {submission.targetPseudo} tant qu&apos;il ou elle n&apos;a pas trouvé.
                 </p>
               </div>
@@ -462,7 +458,7 @@ export function SubmissionScreen({
                 disabled={isSubmitting}
                 onClick={handleSubmitProposal}
                 data-testid="submit-proposal-btn"
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-violet-600/25 transition hover:from-violet-500 hover:to-cyan-500 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-100 px-5 py-3.5 text-sm font-bold text-zinc-950 shadow-sm transition hover:bg-white disabled:opacity-60"
               >
                 {isSubmitting ? (
                   <>
