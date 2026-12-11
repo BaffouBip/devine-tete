@@ -1,5 +1,5 @@
 const MAX_DIMENSION = 600;
-const TARGET_MAX_BYTES = 80 * 1024; // 80 Ko en Base64
+const TARGET_MAX_BYTES = 60 * 1024; // 60 Ko en Base64 pour transfert fluide sur mobile/relais
 const URL_FETCH_TIMEOUT_MS = 8000;
 
 export interface CompressedImageResult {
