@@ -102,7 +102,7 @@ export function useGameManager() {
             particleCount: 75,
             spread: 68,
             origin: { y: 0.62 },
-            colors: ['#8b5cf6', '#06b6d4', '#10b981', '#f59e0b'],
+            colors: ['#fafafa', '#d4d4d8', '#71717a', '#e4e4e7'],
           });
         } catch {
           // Ignorer si canvas indisponible
