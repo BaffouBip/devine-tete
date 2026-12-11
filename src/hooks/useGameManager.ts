@@ -406,7 +406,7 @@ export function useGameManager() {
           false,
           "L'hôte n'a pas répondu à la demande de connexion dans le délai imparti."
         );
-      }, 11000);
+      }, 20000);
 
       try {
         await transport.joinRoom(
@@ -474,7 +474,7 @@ export function useGameManager() {
               setErrorMessage(msg);
             },
           },
-          10000
+          15000
         );
 
         transport.sendToHost({
