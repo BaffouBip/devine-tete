@@ -1,6 +1,7 @@
 import Peer, { type DataConnection, type PeerOptions } from 'peerjs';
 import type { ClientToHostMessage, HostToClientMessage } from '../types/game';
 import { normalizeRoomCode } from '../utils/roomCode';
+import { MqttRelayNetworkService } from './mqttRelayTransport';
 import type {
   ClientTransportHandlers,
   HostTransportHandlers,
@@ -8,6 +9,7 @@ import type {
 } from './networkTypes';
 
 const HOST_PEER_PREFIX = 'devinetete-v1-';
+const P2P_GRACE_MS = 2200;
 
 const PEER_OPTIONS: PeerOptions = {
   debug: 1,
@@ -16,6 +18,8 @@ const PEER_OPTIONS: PeerOptions = {
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.relay.metered.ca:80' },
     ],
   },
 };
@@ -26,7 +30,6 @@ export function getHostPeerId(roomCode: string): string {
 
 /**
  * Implémentation PeerJS (WebRTC DataChannels) en topologie en étoile Host-Authoritative.
- * Aucun autre module du projet ne doit importer `peerjs` directement.
  */
 export class PeerJSNetworkService implements INetworkTransport {
   private peer: Peer | null = null;
@@ -111,8 +114,6 @@ export class PeerJSNetworkService implements INetworkTransport {
       });
 
       peer.on('disconnected', () => {
-        // Si le serveur de signalisation coupe temporairement mais que l'hôte est toujours actif,
-        // on tente une reconnexion silencieuse pour accepter de nouveaux joueurs.
         if (!this.isDisconnecting && this.peer === peer && !peer.destroyed) {
           try {
             peer.reconnect();
@@ -337,6 +338,298 @@ export class PeerJSNetworkService implements INetworkTransport {
   }
 }
 
+/**
+ * Transport hybride automatique :
+ * - Côté Hôte : écoute simultanément en WebRTC (PeerJS) ET sur le relais WSS chiffré (MQTT/WSS),
+ *   permettant à des joueurs en P2P direct et en 4G/NAT symétrique de jouer dans la même partie.
+ * - Côté Client : privilégie le P2P direct pendant 2,2s puis bascule automatiquement en parallèle
+ *   sur le relais WSS chiffré si le NAT bloque le WebRTC.
+ */
+export class HybridNetworkService implements INetworkTransport {
+  private role: 'host' | 'client' | null = null;
+  private isDisconnecting = false;
+
+  private peerService: PeerJSNetworkService | null = null;
+  private relayService: MqttRelayNetworkService | null = null;
+  private activeClientService: INetworkTransport | null = null;
+
+  public isConnected(): boolean {
+    if (this.isDisconnecting) return false;
+    if (this.role === 'host') {
+      return Boolean(this.peerService?.isConnected() || this.relayService?.isConnected());
+    }
+    if (this.role === 'client') {
+      return Boolean(this.activeClientService?.isConnected());
+    }
+    return false;
+  }
+
+  public async hostRoom(roomCode: string, handlers: HostTransportHandlers): Promise<void> {
+    this.disconnect();
+    this.isDisconnecting = false;
+    this.role = 'host';
+
+    const peer = new PeerJSNetworkService();
+    const relay = new MqttRelayNetworkService();
+    this.peerService = peer;
+    this.relayService = relay;
+
+    const peerHandlers: HostTransportHandlers = {
+      onClientConnected: (cid) => handlers.onClientConnected(`p2p:${cid}`),
+      onClientMessage: (cid, msg) => handlers.onClientMessage(`p2p:${cid}`, msg),
+      onClientDisconnected: (cid) => handlers.onClientDisconnected(`p2p:${cid}`),
+    };
+
+    const relayHandlers: HostTransportHandlers = {
+      onClientConnected: (cid) => handlers.onClientConnected(`wss:${cid}`),
+      onClientMessage: (cid, msg) => handlers.onClientMessage(`wss:${cid}`, msg),
+      onClientDisconnected: (cid) => handlers.onClientDisconnected(`wss:${cid}`),
+    };
+
+    let peerReady = false;
+    let relayReady = false;
+    let peerErr: string | null = null;
+    let relayErr: string | null = null;
+
+    const peerPromise = peer
+      .hostRoom(roomCode, peerHandlers)
+      .then(() => {
+        peerReady = true;
+      })
+      .catch((err) => {
+        peerErr = err instanceof Error ? err.message : 'Erreur PeerJS';
+        if (peerErr.includes('déjà utilisé')) {
+          throw err;
+        }
+      });
+
+    const relayPromise = relay
+      .hostRoom(roomCode, relayHandlers)
+      .then(() => {
+        relayReady = true;
+      })
+      .catch((err) => {
+        relayErr = err instanceof Error ? err.message : 'Erreur Relais WSS';
+        if (relayErr.includes('déjà utilisé')) {
+          throw err;
+        }
+      });
+
+    // Attend la fin des deux ou bascule dès que l'un est prêt et que le second dépasse 3s
+    const waitGrace = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 3500);
+    });
+
+    try {
+      await Promise.race([
+        Promise.all([peerPromise, relayPromise]),
+        Promise.all([
+          Promise.race([peerPromise, relayPromise]),
+          waitGrace,
+        ]),
+      ]);
+    } catch (err) {
+      // Conflit explicite (code de salle déjà occupé)
+      this.disconnect();
+      throw err;
+    }
+
+    if (!peerReady && !relayReady) {
+      // Si l'un des deux est encore en train de démarrer après 3,5s, on attend la complétion totale
+      await Promise.allSettled([peerPromise, relayPromise]);
+    }
+
+    if (!peerReady && !relayReady) {
+      this.disconnect();
+      throw new Error(
+        relayErr || peerErr || 'Impossible de créer la salle (réseau inaccessible).'
+      );
+    }
+  }
+
+  public async joinRoom(
+    roomCode: string,
+    handlers: ClientTransportHandlers,
+    timeoutMs = 15000
+  ): Promise<void> {
+    this.disconnect();
+    this.isDisconnecting = false;
+    this.role = 'client';
+
+    const normalizedCode = normalizeRoomCode(roomCode);
+    const forcedMode =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('transport')
+        : null;
+
+    if (forcedMode === 'relay') {
+      const relay = new MqttRelayNetworkService();
+      this.relayService = relay;
+      await relay.joinRoom(normalizedCode, handlers, timeoutMs);
+      this.activeClientService = relay;
+      return;
+    }
+
+    if (forcedMode === 'p2p') {
+      const peer = new PeerJSNetworkService();
+      this.peerService = peer;
+      await peer.joinRoom(normalizedCode, handlers, timeoutMs);
+      this.activeClientService = peer;
+      return;
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let peerDone = false;
+      let relayStarted = false;
+      let relayDone = false;
+      let peerErrorMsg: string | null = null;
+      let relayErrorMsg: string | null = null;
+      let fallbackTimer: number | null = null;
+
+      const peer = new PeerJSNetworkService();
+      const relay = new MqttRelayNetworkService();
+      this.peerService = peer;
+      this.relayService = relay;
+
+      const wrappedPeerHandlers: ClientTransportHandlers = {
+        onHostMessage: (msg) => {
+          if (this.activeClientService === peer) {
+            handlers.onHostMessage(msg);
+          }
+        },
+        onHostDisconnected: (reason) => {
+          if (this.activeClientService === peer && !this.isDisconnecting) {
+            handlers.onHostDisconnected(reason);
+          }
+        },
+      };
+
+      const wrappedRelayHandlers: ClientTransportHandlers = {
+        onHostMessage: (msg) => {
+          if (this.activeClientService === relay) {
+            handlers.onHostMessage(msg);
+          }
+        },
+        onHostDisconnected: (reason) => {
+          if (this.activeClientService === relay && !this.isDisconnecting) {
+            handlers.onHostDisconnected(reason);
+          }
+        },
+      };
+
+      const winWith = (winner: INetworkTransport, loser: INetworkTransport) => {
+        if (settled || this.isDisconnecting) return;
+        settled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+        window.clearTimeout(overallTimer);
+        this.activeClientService = winner;
+        loser.disconnect();
+        resolve();
+      };
+
+      const maybeFailBoth = () => {
+        if (settled || !peerDone || !relayDone) return;
+        settled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+        window.clearTimeout(overallTimer);
+        this.disconnect();
+        if (peerErrorMsg && peerErrorMsg.includes('Aucune salle active')) {
+          reject(new Error(peerErrorMsg));
+          return;
+        }
+        reject(
+          new Error(
+            relayErrorMsg ||
+              peerErrorMsg ||
+              `Impossible de rejoindre la salle « ${normalizedCode} ».`
+          )
+        );
+      };
+
+      const overallTimer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+        this.disconnect();
+        if (peerErrorMsg && peerErrorMsg.includes('Aucune salle active')) {
+          reject(new Error(peerErrorMsg));
+          return;
+        }
+        reject(
+          new Error(
+            `Délai de connexion dépassé (${Math.round(timeoutMs / 1000)}s). Vérifiez le code « ${normalizedCode} » ou votre connexion réseau.`
+          )
+        );
+      }, timeoutMs);
+
+      const startRelayFallback = () => {
+        if (settled || this.isDisconnecting || relayStarted) return;
+        relayStarted = true;
+        relay
+          .joinRoom(normalizedCode, wrappedRelayHandlers, Math.max(6000, timeoutMs - 1500))
+          .then(() => {
+            if (settled || this.isDisconnecting) {
+              relay.disconnect();
+              return;
+            }
+            winWith(relay, peer);
+          })
+          .catch((err) => {
+            relayDone = true;
+            relayErrorMsg = err instanceof Error ? err.message : 'Échec du relais WSS';
+            maybeFailBoth();
+          });
+      };
+
+      // Démarre PeerJS P2P immédiatement, puis lance le relais WSS en parallèle après 2,2s
+      peer
+        .joinRoom(normalizedCode, wrappedPeerHandlers, timeoutMs)
+        .then(() => {
+          if (settled || this.isDisconnecting) {
+            peer.disconnect();
+            return;
+          }
+          winWith(peer, relay);
+        })
+        .catch((err) => {
+          peerDone = true;
+          peerErrorMsg = err instanceof Error ? err.message : 'Échec PeerJS';
+          if (!settled && !relayStarted) {
+            // Si PeerJS échoue tôt (ex: NAT strict ou signaling indisponible), bascule immédiatement
+            startRelayFallback();
+          } else {
+            maybeFailBoth();
+          }
+        });
+
+      fallbackTimer = window.setTimeout(startRelayFallback, P2P_GRACE_MS);
+    });
+  }
+
+  public sendToClient(connectionId: string, message: HostToClientMessage): void {
+    if (connectionId.startsWith('p2p:')) {
+      this.peerService?.sendToClient(connectionId.slice(4), message);
+    } else if (connectionId.startsWith('wss:')) {
+      this.relayService?.sendToClient(connectionId.slice(4), message);
+    }
+  }
+
+  public sendToHost(message: ClientToHostMessage): void {
+    this.activeClientService?.sendToHost(message);
+  }
+
+  public disconnect(): void {
+    this.isDisconnecting = true;
+    this.peerService?.disconnect();
+    this.relayService?.disconnect();
+    this.peerService = null;
+    this.relayService = null;
+    this.activeClientService = null;
+    this.role = null;
+  }
+}
+
 function isClientToHostMessage(payload: unknown): payload is ClientToHostMessage {
   return (
     typeof payload === 'object' &&
@@ -356,5 +649,5 @@ function isHostToClientMessage(payload: unknown): payload is HostToClientMessage
 }
 
 export function createNetworkService(): INetworkTransport {
-  return new PeerJSNetworkService();
+  return new HybridNetworkService();
 }
