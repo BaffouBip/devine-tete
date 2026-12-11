@@ -10,14 +10,14 @@ import type {
 } from '../types/game';
 
 const AVATAR_PALETTE = [
-  'from-violet-500 to-fuchsia-500',
-  'from-cyan-500 to-blue-500',
-  'from-emerald-500 to-teal-500',
-  'from-amber-500 to-orange-500',
-  'from-pink-500 to-rose-500',
-  'from-indigo-500 to-violet-500',
-  'from-teal-400 to-cyan-500',
-  'from-fuchsia-500 to-purple-600',
+  'from-zinc-600 to-zinc-800',
+  'from-neutral-500 to-neutral-700',
+  'from-stone-600 to-stone-800',
+  'from-zinc-500 to-zinc-700',
+  'from-neutral-600 to-neutral-800',
+  'from-stone-500 to-stone-700',
+  'from-zinc-700 to-zinc-900',
+  'from-neutral-700 to-neutral-900',
 ];
 
 const MAX_PLAYERS = 8;
