@@ -1,4 +1,4 @@
-import { PartyPopper, Sparkles } from 'lucide-react';
+import { CheckCircle2, Info, PartyPopper } from 'lucide-react';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
@@ -35,7 +35,7 @@ export function App() {
   } = useGameManager();
 
   return (
-    <div className="app-bg-mesh flex min-h-screen flex-col text-slate-100">
+    <div className="app-bg-mesh flex min-h-screen flex-col text-zinc-100">
       <Header
         roomCode={gameState?.roomCode}
         phase={gameState?.phase}
@@ -52,14 +52,16 @@ export function App() {
             data-testid="event-toast"
             className={`flex items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-center text-xs font-semibold shadow-2xl backdrop-blur-xl sm:text-sm ${
               toastEvent.type === 'CARD_FOUND'
-                ? 'border-emerald-400/50 bg-emerald-950/90 text-emerald-100'
-                : 'border-cyan-400/40 bg-slate-900/90 text-cyan-100'
+                ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-200'
+                : 'border-zinc-700 bg-zinc-900/95 text-zinc-100'
             }`}
           >
             {toastEvent.type === 'CARD_FOUND' ? (
-              <PartyPopper className="h-4 w-4 shrink-0 text-amber-300" />
+              <PartyPopper className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : toastEvent.type === 'ROUND_STARTED' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-zinc-200" />
             ) : (
-              <Sparkles className="h-4 w-4 shrink-0 text-cyan-300" />
+              <Info className="h-4 w-4 shrink-0 text-zinc-300" />
             )}
             <span>{toastEvent.message}</span>
           </div>
