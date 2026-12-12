@@ -37,7 +37,8 @@ export class PeerJSNetworkService implements INetworkTransport {
   private clientConnections = new Map<string, DataConnection>();
   private role: 'host' | 'client' | null = null;
   private isDisconnecting = false;
-  private unloadHandler: (() => void) | null = null;
+  private unloadHandler: ((ev: Event) => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   public isConnected(): boolean {
     if (!this.peer || this.peer.destroyed) return false;
@@ -316,7 +317,11 @@ export class PeerJSNetworkService implements INetworkTransport {
     this.unregisterUnloadCleanup();
     if (typeof window === 'undefined') return;
 
-    this.unloadHandler = () => {
+    this.unloadHandler = (ev: Event) => {
+      // Sur mobile/bfcache, pagehide avec persisted=true signifie mise en veille temporaire
+      if (ev.type === 'pagehide' && (ev as PageTransitionEvent).persisted) {
+        return;
+      }
       if (this.peer && !this.peer.destroyed) {
         try {
           this.peer.destroy();
@@ -326,15 +331,39 @@ export class PeerJSNetworkService implements INetworkTransport {
       }
     };
 
+    this.visibilityHandler = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        !this.isDisconnecting &&
+        this.peer &&
+        !this.peer.destroyed &&
+        this.peer.disconnected
+      ) {
+        try {
+          this.peer.reconnect();
+        } catch {
+          // Ignorer
+        }
+      }
+    };
+
     window.addEventListener('beforeunload', this.unloadHandler);
     window.addEventListener('pagehide', this.unloadHandler);
+    document.addEventListener('visibilitychange', this.visibilityHandler);
   }
 
   private unregisterUnloadCleanup(): void {
-    if (typeof window === 'undefined' || !this.unloadHandler) return;
-    window.removeEventListener('beforeunload', this.unloadHandler);
-    window.removeEventListener('pagehide', this.unloadHandler);
-    this.unloadHandler = null;
+    if (typeof window === 'undefined') return;
+    if (this.unloadHandler) {
+      window.removeEventListener('beforeunload', this.unloadHandler);
+      window.removeEventListener('pagehide', this.unloadHandler);
+      this.unloadHandler = null;
+    }
+    if (this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
   }
 }
 

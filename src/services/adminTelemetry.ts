@@ -1,5 +1,6 @@
-import type { AdminRoomSnapshot } from '../types/game';
+import type { AdminRoomSnapshot, AdminVisitorInfo } from '../types/game';
 import { decryptAsAdmin, encryptForAdmin } from '../utils/adminCrypto';
+import { createBackgroundInterval } from '../utils/backgroundTimer';
 import { MiniMqttClient } from './miniMqttClient';
 import { MQTT_WSS_BROKERS } from './mqttRelayTransport';
 
@@ -10,8 +11,12 @@ const CHUNK_SINGLE = 0x01;
 const CHUNK_PART = 0x02;
 const CHUNK_SIZE = 20 * 1024;
 const CHUNK_EXPIRY_MS = 15000;
-const HEARTBEAT_INTERVAL_MS = 12000;
-const STALE_ROOM_MS = 38000;
+const HEARTBEAT_INTERVAL_MS = 20000;
+const VISITOR_PING_INTERVAL_MS = 25000;
+const STALE_ROOM_MS = 180000;
+const STALE_VISITOR_MS = 180000;
+
+const VISITOR_ID_KEY = 'devinetete_visitor_id';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -19,7 +24,16 @@ const textDecoder = new TextDecoder();
 type AdminEnvelope =
   | { kind: 'SNAPSHOT'; snapshot: AdminRoomSnapshot }
   | { kind: 'HEARTBEAT'; roomCode: string; ts: number }
-  | { kind: 'ROOM_CLOSED'; roomCode: string };
+  | { kind: 'ROOM_CLOSED'; roomCode: string }
+  | {
+      kind: 'VISITOR_PING';
+      visitorId: string;
+      device: 'Mobile' | 'PC';
+      inRoom: boolean;
+      roomCode?: string;
+      ts: number;
+    }
+  | { kind: 'VISITOR_BYE'; visitorId: string };
 
 interface AdminCmd {
   type: 'SYNC_ALL';
@@ -45,6 +59,24 @@ function randomHex(byteCount: number): string {
     out += bytes[i].toString(16).padStart(2, '0');
   }
   return out;
+}
+
+function getSessionVisitorId(): string {
+  if (typeof window === 'undefined') return randomHex(6);
+  try {
+    const existing = window.sessionStorage.getItem(VISITOR_ID_KEY);
+    if (existing) return existing;
+    const fresh = `v_${randomHex(6)}`;
+    window.sessionStorage.setItem(VISITOR_ID_KEY, fresh);
+    return fresh;
+  } catch {
+    return `v_${randomHex(6)}`;
+  }
+}
+
+function detectDeviceType(): 'Mobile' | 'PC' {
+  if (typeof navigator === 'undefined') return 'PC';
+  return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'Mobile' : 'PC';
 }
 
 async function encodeSingleAdminChunk(envelope: AdminEnvelope): Promise<Uint8Array> {
@@ -102,6 +134,176 @@ function publishEncryptedChunked(
 }
 
 /**
+ * Balise légère chiffrée permettant au Panel Admin de voir combien de visiteurs
+ * sont actuellement sur le site (PC / Mobile), même sans salle créée.
+ */
+export class SiteVisitorBeacon {
+  private clients: Array<MiniMqttClient | null> = [];
+  private stopped = false;
+  private visitorId = getSessionVisitorId();
+  private device: 'Mobile' | 'PC' = detectDeviceType();
+  private currentRoomCode: string | undefined = undefined;
+  private sendQueue: Promise<void> = Promise.resolve();
+  private pingStop: (() => void) | null = null;
+  private unloadHandler: ((ev: Event) => void) | null = null;
+
+  public async start(roomCode?: string): Promise<void> {
+    this.stop();
+    this.stopped = false;
+    this.currentRoomCode = roomCode;
+    this.clients = MQTT_WSS_BROKERS.map(() => null);
+    this.registerUnloadCleanup();
+
+    let willPayload: Uint8Array;
+    try {
+      willPayload = await encodeSingleAdminChunk({
+        kind: 'VISITOR_BYE',
+        visitorId: this.visitorId,
+      });
+    } catch {
+      return;
+    }
+
+    if (this.stopped) return;
+
+    const connectBroker = async (index: number, url: string) => {
+      const client = new MiniMqttClient({
+        url,
+        clientId: `dtvb_${randomHex(6)}`,
+        keepAliveSec: 120,
+        connectTimeoutMs: 6000,
+        will: {
+          topic: ADMIN_LIVE_TOPIC,
+          payload: willPayload,
+        },
+        onMessage: (topic, raw) => {
+          if (this.stopped || topic !== ADMIN_CMD_TOPIC) return;
+          try {
+            const cmd = JSON.parse(textDecoder.decode(raw)) as Partial<AdminCmd>;
+            if (cmd.type === 'SYNC_ALL') {
+              this.sendPing();
+            }
+          } catch {
+            // Ignorer
+          }
+        },
+        onClose: () => {
+          if (this.stopped) return;
+          this.clients[index] = null;
+          window.setTimeout(() => {
+            if (!this.stopped) {
+              void connectBroker(index, url);
+            }
+          }, 4000);
+        },
+      });
+
+      try {
+        await client.connect();
+        if (this.stopped) {
+          client.close(true);
+          return;
+        }
+        await client.subscribe([ADMIN_CMD_TOPIC]);
+        if (this.stopped) {
+          client.close(true);
+          return;
+        }
+        this.clients[index] = client;
+        this.sendPing();
+      } catch {
+        // Ignorer
+      }
+    };
+
+    void Promise.all(MQTT_WSS_BROKERS.map((url, idx) => connectBroker(idx, url)));
+
+    this.pingStop = createBackgroundInterval(() => {
+      if (!this.stopped) {
+        this.sendPing();
+      }
+    }, VISITOR_PING_INTERVAL_MS);
+  }
+
+  public updateRoomState(roomCode?: string): void {
+    this.currentRoomCode = roomCode;
+    if (!this.stopped) {
+      this.sendPing();
+    }
+  }
+
+  public stop(): void {
+    const wasStopped = this.stopped;
+    this.stopped = true;
+    this.unregisterUnloadCleanup();
+
+    if (this.pingStop !== null) {
+      this.pingStop();
+      this.pingStop = null;
+    }
+
+    const prevClients = [...this.clients];
+    this.clients = [];
+
+    if (!wasStopped && prevClients.some((c) => c?.isOpen())) {
+      void encodeSingleAdminChunk({ kind: 'VISITOR_BYE', visitorId: this.visitorId })
+        .then((pkt) => {
+          for (const c of prevClients) {
+            if (c?.isOpen()) c.publish(ADMIN_LIVE_TOPIC, pkt);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          for (const c of prevClients) c?.close(true);
+        });
+    } else {
+      for (const c of prevClients) c?.close(true);
+    }
+  }
+
+  private sendPing(): void {
+    this.sendQueue = this.sendQueue.then(async () => {
+      if (this.stopped) return;
+      try {
+        const encrypted = await encryptForAdmin(
+          JSON.stringify({
+            kind: 'VISITOR_PING',
+            visitorId: this.visitorId,
+            device: this.device,
+            inRoom: Boolean(this.currentRoomCode),
+            roomCode: this.currentRoomCode,
+            ts: Date.now(),
+          } satisfies AdminEnvelope)
+        );
+        if (!this.stopped) {
+          publishEncryptedChunked(this.clients, ADMIN_LIVE_TOPIC, encrypted);
+        }
+      } catch {
+        // Ignorer
+      }
+    });
+  }
+
+  private registerUnloadCleanup(): void {
+    this.unregisterUnloadCleanup();
+    if (typeof window === 'undefined') return;
+    this.unloadHandler = (ev: Event) => {
+      if (ev.type === 'pagehide' && (ev as PageTransitionEvent).persisted) return;
+      this.stop();
+    };
+    window.addEventListener('beforeunload', this.unloadHandler);
+    window.addEventListener('pagehide', this.unloadHandler);
+  }
+
+  private unregisterUnloadCleanup(): void {
+    if (typeof window === 'undefined' || !this.unloadHandler) return;
+    window.removeEventListener('beforeunload', this.unloadHandler);
+    window.removeEventListener('pagehide', this.unloadHandler);
+    this.unloadHandler = null;
+  }
+}
+
+/**
  * Émetteur côté Hôte : publie les instantanés de la salle chiffrés par la clé publique Admin.
  */
 export class AdminTelemetryPublisher {
@@ -110,8 +312,8 @@ export class AdminTelemetryPublisher {
   private stopped = false;
   private getLatestSnapshot: (() => AdminRoomSnapshot | null) | null = null;
   private sendQueue: Promise<void> = Promise.resolve();
-  private heartbeatTimer: number | null = null;
-  private unloadHandler: (() => void) | null = null;
+  private heartbeatStop: (() => void) | null = null;
+  private unloadHandler: ((ev: Event) => void) | null = null;
 
   public async start(
     roomCode: string,
@@ -140,7 +342,7 @@ export class AdminTelemetryPublisher {
       const client = new MiniMqttClient({
         url,
         clientId: `dtap_${randomHex(6)}`,
-        keepAliveSec: 15,
+        keepAliveSec: 120,
         connectTimeoutMs: 6000,
         will: {
           topic: ADMIN_LIVE_TOPIC,
@@ -196,7 +398,7 @@ export class AdminTelemetryPublisher {
 
     void Promise.all(MQTT_WSS_BROKERS.map((url, idx) => connectBroker(idx, url)));
 
-    this.heartbeatTimer = window.setInterval(() => {
+    this.heartbeatStop = createBackgroundInterval(() => {
       if (this.stopped || !this.roomCode) return;
       this.enqueueEnvelope({
         kind: 'HEARTBEAT',
@@ -216,9 +418,9 @@ export class AdminTelemetryPublisher {
     this.stopped = true;
     this.unregisterUnloadCleanup();
 
-    if (this.heartbeatTimer !== null) {
-      window.clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
+    if (this.heartbeatStop !== null) {
+      this.heartbeatStop();
+      this.heartbeatStop = null;
     }
 
     const prevClients = [...this.clients];
@@ -264,7 +466,8 @@ export class AdminTelemetryPublisher {
   private registerUnloadCleanup(): void {
     this.unregisterUnloadCleanup();
     if (typeof window === 'undefined') return;
-    this.unloadHandler = () => {
+    this.unloadHandler = (ev: Event) => {
+      if (ev.type === 'pagehide' && (ev as PageTransitionEvent).persisted) return;
       this.stop();
     };
     window.addEventListener('beforeunload', this.unloadHandler);
@@ -283,6 +486,7 @@ export interface AdminSubscriberCallbacks {
   onRoomUpdate: (snapshot: AdminRoomSnapshot) => void;
   onRoomHeartbeat: (roomCode: string, ts: number) => void;
   onRoomClosed: (roomCode: string) => void;
+  onVisitorsUpdate?: (visitors: AdminVisitorInfo[], uniqueSessionCount: number) => void;
   onConnectionStatus: (connectedCount: number, totalBrokers: number) => void;
 }
 
@@ -298,7 +502,9 @@ export class AdminTelemetrySubscriber {
   private chunkBuffers = new Map<string, ChunkAccumulator>();
   private lastSnapshotTs = new Map<string, number>();
   private lastAliveTs = new Map<string, number>();
-  private sweeperTimer: number | null = null;
+  private visitorsMap = new Map<string, AdminVisitorInfo>();
+  private uniqueVisitorIds = new Set<string>();
+  private sweeperStop: (() => void) | null = null;
   private followUpSyncTimer: number | null = null;
 
   public start(privateKey: CryptoKey, callbacks: AdminSubscriberCallbacks): void {
@@ -313,7 +519,7 @@ export class AdminTelemetrySubscriber {
       const client = new MiniMqttClient({
         url,
         clientId: `dtas_${randomHex(6)}`,
-        keepAliveSec: 15,
+        keepAliveSec: 120,
         connectTimeoutMs: 6000,
         onMessage: (topic, raw) => {
           if (this.stopped || topic !== ADMIN_LIVE_TOPIC) return;
@@ -345,7 +551,7 @@ export class AdminTelemetrySubscriber {
         this.clients[index] = client;
         this.notifyStatus();
 
-        // Demande immédiate de synchronisation à tous les hôtes en cours
+        // Demande immédiate de synchronisation à tous les hôtes et visiteurs actifs
         this.publishSyncCmd(client);
       } catch {
         this.notifyStatus();
@@ -360,7 +566,7 @@ export class AdminTelemetrySubscriber {
       }
     }, 1500);
 
-    this.sweeperTimer = window.setInterval(() => {
+    this.sweeperStop = createBackgroundInterval(() => {
       const now = Date.now();
       for (const [roomCode, lastTs] of Array.from(this.lastAliveTs.entries())) {
         if (now - lastTs > STALE_ROOM_MS) {
@@ -369,7 +575,18 @@ export class AdminTelemetrySubscriber {
           this.callbacks?.onRoomClosed(roomCode);
         }
       }
-    }, 10000);
+
+      let visitorsChanged = false;
+      for (const [vid, info] of Array.from(this.visitorsMap.entries())) {
+        if (now - info.lastSeen > STALE_VISITOR_MS) {
+          this.visitorsMap.delete(vid);
+          visitorsChanged = true;
+        }
+      }
+      if (visitorsChanged) {
+        this.emitVisitors();
+      }
+    }, 15000);
   }
 
   public requestSync(): void {
@@ -383,9 +600,9 @@ export class AdminTelemetrySubscriber {
 
   public stop(): void {
     this.stopped = true;
-    if (this.sweeperTimer !== null) {
-      window.clearInterval(this.sweeperTimer);
-      this.sweeperTimer = null;
+    if (this.sweeperStop !== null) {
+      this.sweeperStop();
+      this.sweeperStop = null;
     }
     if (this.followUpSyncTimer !== null) {
       window.clearTimeout(this.followUpSyncTimer);
@@ -398,6 +615,8 @@ export class AdminTelemetrySubscriber {
     this.chunkBuffers.clear();
     this.lastSnapshotTs.clear();
     this.lastAliveTs.clear();
+    this.visitorsMap.clear();
+    this.uniqueVisitorIds.clear();
     this.privateKey = null;
     this.callbacks = null;
   }
@@ -410,6 +629,13 @@ export class AdminTelemetrySubscriber {
   private notifyStatus(): void {
     const count = this.clients.filter((c) => c !== null && c.isOpen()).length;
     this.callbacks?.onConnectionStatus(count, MQTT_WSS_BROKERS.length);
+  }
+
+  private emitVisitors(): void {
+    this.callbacks?.onVisitorsUpdate?.(
+      Array.from(this.visitorsMap.values()),
+      this.uniqueVisitorIds.size
+    );
   }
 
   private async handleIncomingFrame(brokerIndex: number, raw: Uint8Array): Promise<void> {
@@ -492,6 +718,26 @@ export class AdminTelemetrySubscriber {
         this.lastAliveTs.delete(envelope.roomCode);
         this.lastSnapshotTs.delete(envelope.roomCode);
         this.callbacks?.onRoomClosed(envelope.roomCode);
+        break;
+      }
+
+      case 'VISITOR_PING': {
+        this.uniqueVisitorIds.add(envelope.visitorId);
+        this.visitorsMap.set(envelope.visitorId, {
+          visitorId: envelope.visitorId,
+          device: envelope.device,
+          inRoom: envelope.inRoom,
+          roomCode: envelope.roomCode,
+          lastSeen: Date.now(),
+        });
+        this.emitVisitors();
+        break;
+      }
+
+      case 'VISITOR_BYE': {
+        if (this.visitorsMap.delete(envelope.visitorId)) {
+          this.emitVisitors();
+        }
         break;
       }
     }

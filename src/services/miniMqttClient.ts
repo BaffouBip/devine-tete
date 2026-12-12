@@ -1,3 +1,5 @@
+import { createBackgroundInterval } from '../utils/backgroundTimer';
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -75,7 +77,7 @@ export class MiniMqttClient {
   private ws: WebSocket | null = null;
   private rxBuffer: Uint8Array = new Uint8Array(0);
   private nextPacketId = 1;
-  private keepAliveTimer: number | null = null;
+  private keepAliveStop: (() => void) | null = null;
   private pendingSubscribes = new Map<number, { resolve: () => void; timer: number }>();
   private closed = false;
   private manualClose = false;
@@ -90,7 +92,7 @@ export class MiniMqttClient {
   }
 
   public connect(): Promise<void> {
-    const keepAliveSec = this.opts.keepAliveSec ?? 15;
+    const keepAliveSec = this.opts.keepAliveSec ?? 120;
     const connectTimeoutMs = this.opts.connectTimeoutMs ?? 5000;
 
     return new Promise<void>((resolve, reject) => {
@@ -271,11 +273,12 @@ export class MiniMqttClient {
   }
 
   private startKeepAlive(keepAliveSec: number): void {
-    if (this.keepAliveTimer !== null) {
-      window.clearInterval(this.keepAliveTimer);
+    if (this.keepAliveStop !== null) {
+      this.keepAliveStop();
+      this.keepAliveStop = null;
     }
-    const intervalMs = Math.max(4000, Math.round(keepAliveSec * 650));
-    this.keepAliveTimer = window.setInterval(() => {
+    const intervalMs = Math.min(25000, Math.max(4000, Math.round(keepAliveSec * 550)));
+    this.keepAliveStop = createBackgroundInterval(() => {
       if (this.isOpen()) {
         try {
           this.ws!.send(new Uint8Array([0xc0, 0x00])); // PINGREQ
@@ -288,9 +291,9 @@ export class MiniMqttClient {
 
   private cleanupInternal(): void {
     this.closed = true;
-    if (this.keepAliveTimer !== null) {
-      window.clearInterval(this.keepAliveTimer);
-      this.keepAliveTimer = null;
+    if (this.keepAliveStop !== null) {
+      this.keepAliveStop();
+      this.keepAliveStop = null;
     }
     for (const pending of this.pendingSubscribes.values()) {
       window.clearTimeout(pending.timer);

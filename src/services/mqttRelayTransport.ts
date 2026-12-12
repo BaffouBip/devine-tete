@@ -1,4 +1,5 @@
 import type { ClientToHostMessage, HostToClientMessage } from '../types/game';
+import { createBackgroundInterval } from '../utils/backgroundTimer';
 import {
   decryptFrame,
   deriveRoomSecurity,
@@ -21,8 +22,8 @@ const CHUNK_SINGLE = 0x01;
 const CHUNK_PART = 0x02;
 const CHUNK_SIZE = 20 * 1024;
 const CHUNK_EXPIRY_MS = 15000;
-const HEARTBEAT_INTERVAL_MS = 9000;
-const STALE_CLIENT_MS = 35000;
+const HEARTBEAT_INTERVAL_MS = 20000;
+const STALE_CLIENT_MS = 180000; // 3 minutes de tolérance pour onglets en arrière-plan / mobile
 
 type RelayEnvelope =
   | { kind: 'PROBE'; replyTopic: string; nonce: string }
@@ -78,20 +79,24 @@ export class MqttRelayNetworkService implements INetworkTransport {
   private hostClients: Array<MiniMqttClient | null> = [];
   private hostHandlers: HostTransportHandlers | null = null;
   private connectedClients = new Map<string, HostClientRecord>();
-  private staleSweeperTimer: number | null = null;
+  private staleSweeperStop: (() => void) | null = null;
 
   // État Client
   private clientId = '';
   private clientConnId = '';
   private activeClientMqtt: MiniMqttClient | null = null;
+  private activeBrokerIndex = 0;
   private clientHandlers: ClientTransportHandlers | null = null;
   private clientSendQueue: Promise<void> = Promise.resolve();
-  private heartbeatTimer: number | null = null;
+  private heartbeatStop: (() => void) | null = null;
   private hostClosedSignaled = false;
+  private isSilentReconnecting = false;
+  private pendingReconnectAck: (() => void) | null = null;
 
   // Réassemblage des paquets fragmentés
   private chunkBuffers = new Map<string, ChunkAccumulator>();
-  private unloadHandler: (() => void) | null = null;
+  private unloadHandler: ((ev: Event) => void) | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   public isConnected(): boolean {
     if (this.isDisconnecting) return false;
@@ -136,8 +141,8 @@ export class MqttRelayNetworkService implements INetworkTransport {
       const client = new MiniMqttClient({
         url,
         clientId: `dth_${randomHex(6)}`,
-        keepAliveSec: 15,
-        connectTimeoutMs: 5000,
+        keepAliveSec: 120,
+        connectTimeoutMs: 6000,
         will: {
           topic: broadcastTopic,
           payload: willPayload,
@@ -227,9 +232,9 @@ export class MqttRelayNetworkService implements INetworkTransport {
       );
     }
 
-    this.staleSweeperTimer = window.setInterval(() => {
+    this.staleSweeperStop = createBackgroundInterval(() => {
       this.sweepStaleClients();
-    }, 10000);
+    }, 15000);
   }
 
   public async joinRoom(
@@ -290,6 +295,7 @@ export class MqttRelayNetworkService implements INetworkTransport {
 
         const winningConnId = raceConnIds[winnerIndex];
         this.clientConnId = winningConnId;
+        this.activeBrokerIndex = winnerIndex;
         this.activeClientMqtt = raceClients[winnerIndex];
 
         for (let i = 0; i < raceClients.length; i++) {
@@ -306,7 +312,7 @@ export class MqttRelayNetworkService implements INetworkTransport {
           }
         }
 
-        this.heartbeatTimer = window.setInterval(() => {
+        this.heartbeatStop = createBackgroundInterval(() => {
           if (this.activeClientMqtt?.isOpen()) {
             void this.enqueueClientEnvelope({ kind: 'HEARTBEAT', connId: winningConnId });
           }
@@ -328,7 +334,7 @@ export class MqttRelayNetworkService implements INetworkTransport {
         const mqtt = new MiniMqttClient({
           url,
           clientId: `${this.clientId}_${index}`,
-          keepAliveSec: 15,
+          keepAliveSec: 120,
           connectTimeoutMs: Math.min(6000, timeoutMs),
           will: {
             topic: hostInbox,
@@ -352,8 +358,8 @@ export class MqttRelayNetworkService implements INetworkTransport {
               return;
             }
             if (!this.isDisconnecting && this.activeClientMqtt === mqtt && !this.hostClosedSignaled) {
-              this.hostClosedSignaled = true;
-              this.clientHandlers?.onHostDisconnected(reason);
+              this.activeClientMqtt = null;
+              void this.attemptSilentReconnect(reason);
             }
           },
         });
@@ -432,15 +438,17 @@ export class MqttRelayNetworkService implements INetworkTransport {
     const prevHostClients = [...this.hostClients];
 
     this.isDisconnecting = true;
+    this.isSilentReconnecting = false;
+    this.pendingReconnectAck = null;
     this.unregisterUnloadCleanup();
 
-    if (this.staleSweeperTimer !== null) {
-      window.clearInterval(this.staleSweeperTimer);
-      this.staleSweeperTimer = null;
+    if (this.staleSweeperStop !== null) {
+      this.staleSweeperStop();
+      this.staleSweeperStop = null;
     }
-    if (this.heartbeatTimer !== null) {
-      window.clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
+    if (this.heartbeatStop !== null) {
+      this.heartbeatStop();
+      this.heartbeatStop = null;
     }
 
     // Notification propre immédiate avant fermeture WS si encore ouvert
@@ -763,24 +771,158 @@ export class MqttRelayNetworkService implements INetworkTransport {
     }
   }
 
+  private async attemptSilentReconnect(lastReason: string): Promise<void> {
+    if (
+      this.isSilentReconnecting ||
+      this.isDisconnecting ||
+      this.hostClosedSignaled ||
+      this.role !== 'client' ||
+      !this.security ||
+      !this.baseTopic ||
+      !this.clientConnId
+    ) {
+      return;
+    }
+
+    this.isSilentReconnecting = true;
+    const connId = this.clientConnId;
+    const hostInbox = `${this.baseTopic}/h`;
+    const clientInbox = `${this.baseTopic}/c/${connId}`;
+    const broadcastTopic = `${this.baseTopic}/b`;
+    const delays = [1000, 2200, 4000, 6000];
+
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (this.isDisconnecting || this.hostClosedSignaled || this.role !== 'client') {
+        this.isSilentReconnecting = false;
+        return;
+      }
+
+      const brokerIdx = (this.activeBrokerIndex + attempt) % MQTT_WSS_BROKERS.length;
+      const url = MQTT_WSS_BROKERS[brokerIdx];
+
+      try {
+        const willPayload = await this.encodeSingleChunkEnvelope(this.security, {
+          kind: 'CLIENT_BYE',
+          connId,
+        });
+
+        let acked = false;
+        const ackPromise = new Promise<boolean>((resolve) => {
+          const timer = window.setTimeout(() => {
+            this.pendingReconnectAck = null;
+            resolve(false);
+          }, 3500);
+          this.pendingReconnectAck = () => {
+            window.clearTimeout(timer);
+            this.pendingReconnectAck = null;
+            acked = true;
+            resolve(true);
+          };
+        });
+
+        const mqtt = new MiniMqttClient({
+          url,
+          clientId: `${this.clientId}_r${attempt}_${randomHex(3)}`,
+          keepAliveSec: 120,
+          connectTimeoutMs: 5000,
+          will: {
+            topic: hostInbox,
+            payload: willPayload,
+          },
+          onMessage: (topic, rawPayload) => {
+            void this.handleClientIncoming(brokerIdx, topic, rawPayload, connId, () => {
+              this.pendingReconnectAck?.();
+            });
+          },
+          onClose: (reason) => {
+            if (!this.isDisconnecting && this.activeClientMqtt === mqtt && !this.hostClosedSignaled) {
+              this.activeClientMqtt = null;
+              void this.attemptSilentReconnect(reason);
+            }
+          },
+        });
+
+        await mqtt.connect();
+        if (this.isDisconnecting || this.hostClosedSignaled) {
+          mqtt.close(true);
+          this.isSilentReconnecting = false;
+          return;
+        }
+        await mqtt.subscribe([clientInbox, broadcastTopic]);
+        await this.publishEncryptedEnvelope(mqtt, hostInbox, {
+          kind: 'HELLO',
+          connId,
+          replyTopic: clientInbox,
+        });
+
+        const gotAck = await ackPromise;
+        if (gotAck && !this.isDisconnecting && !this.hostClosedSignaled && mqtt.isOpen()) {
+          this.activeBrokerIndex = brokerIdx;
+          this.activeClientMqtt = mqtt;
+          this.isSilentReconnecting = false;
+          return;
+        }
+        if (!acked) {
+          mqtt.close(true);
+        }
+      } catch {
+        // Tentative suivante
+      }
+
+      if (attempt < delays.length - 1) {
+        await new Promise((r) => window.setTimeout(r, delays[attempt]));
+      }
+    }
+
+    this.isSilentReconnecting = false;
+    if (!this.isDisconnecting && !this.hostClosedSignaled) {
+      this.hostClosedSignaled = true;
+      this.clientHandlers?.onHostDisconnected(lastReason);
+    }
+  }
+
   private registerUnloadCleanup(): void {
     this.unregisterUnloadCleanup();
     if (typeof window === 'undefined') return;
 
-    this.unloadHandler = () => {
+    this.unloadHandler = (ev: Event) => {
+      if (ev.type === 'pagehide' && (ev as PageTransitionEvent).persisted) {
+        return;
+      }
       if (!this.isDisconnecting) {
         this.disconnect();
       }
     };
+
+    this.visibilityHandler = () => {
+      if (this.isDisconnecting || this.hostClosedSignaled || this.role !== 'client') return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (this.activeClientMqtt?.isOpen()) {
+          void this.enqueueClientEnvelope({ kind: 'HEARTBEAT', connId: this.clientConnId });
+        } else if (!this.isSilentReconnecting) {
+          void this.attemptSilentReconnect('Connexion perdue en arrière-plan.');
+        }
+      }
+    };
+
     window.addEventListener('beforeunload', this.unloadHandler);
     window.addEventListener('pagehide', this.unloadHandler);
+    document.addEventListener('visibilitychange', this.visibilityHandler);
+    window.addEventListener('online', this.visibilityHandler);
   }
 
   private unregisterUnloadCleanup(): void {
-    if (typeof window === 'undefined' || !this.unloadHandler) return;
-    window.removeEventListener('beforeunload', this.unloadHandler);
-    window.removeEventListener('pagehide', this.unloadHandler);
-    this.unloadHandler = null;
+    if (typeof window === 'undefined') return;
+    if (this.unloadHandler) {
+      window.removeEventListener('beforeunload', this.unloadHandler);
+      window.removeEventListener('pagehide', this.unloadHandler);
+      this.unloadHandler = null;
+    }
+    if (this.visibilityHandler) {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      window.removeEventListener('online', this.visibilityHandler);
+      this.visibilityHandler = null;
+    }
   }
 }
 

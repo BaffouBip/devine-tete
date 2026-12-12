@@ -2,6 +2,7 @@ import type {
   AdminPlayerSnapshot,
   AdminRoomSnapshot,
   AnnouncementEvent,
+  ChatMessage,
   GamePhase,
   PlayerRoundStatus,
   PublicPlayerView,
@@ -75,6 +76,7 @@ export class HostGameEngine {
   private rankCounter = 0;
   private lastEvent: AnnouncementEvent | null = null;
   private colorIndex = 0;
+  private chatHistory: ChatMessage[] = [];
 
   constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
     this.roomCode = roomCode;
@@ -102,6 +104,33 @@ export class HostGameEngine {
 
   public getHostPlayerId(): string {
     return this.hostPlayerId;
+  }
+
+  public getChatHistory(): ChatMessage[] {
+    return [...this.chatHistory];
+  }
+
+  public addChatMessage(senderId: string, rawText: string): ChatMessage | null {
+    const cleanText = rawText.trim().replace(/\s+/g, ' ').slice(0, 250);
+    if (!cleanText) return null;
+
+    const sender = this.players.find((p) => p.id === senderId && p.connected);
+    if (!sender) return null;
+
+    const msg: ChatMessage = {
+      id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      senderId: sender.id,
+      senderPseudo: sender.pseudo,
+      avatarColor: sender.avatarColor,
+      text: cleanText,
+      timestamp: Date.now(),
+    };
+
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > 80) {
+      this.chatHistory = this.chatHistory.slice(-80);
+    }
+    return msg;
   }
 
   public getConnectedClients(): Array<{ playerId: string; connectionId: string }> {
