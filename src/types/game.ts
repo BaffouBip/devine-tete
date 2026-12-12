@@ -130,3 +130,31 @@ export type HostToClientMessage =
       type: 'PONG';
       sentAt: number;
     };
+
+export interface AdminPlayerSnapshot {
+  id: string;
+  pseudo: string;
+  isHost: boolean;
+  connected: boolean;
+  avatarColor: string;
+  status: PlayerRoundStatus;
+  foundRank: number | null;
+  voteCount: number;
+  requiredVotes: number;
+  card: {
+    imageDataUrl: string;
+    label?: string;
+    proposedByPseudo: string;
+  } | null;
+}
+
+export interface AdminRoomSnapshot {
+  roomCode: string;
+  phase: GamePhase;
+  roundNumber: number;
+  hostPseudo: string;
+  updatedAt: number;
+  players: AdminPlayerSnapshot[];
+  submissionTargetPseudo?: string;
+  submissionProgress?: string;
+}
