@@ -70,6 +70,15 @@ export interface SanitizedGameState {
   lastEvent: AnnouncementEvent | null;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderPseudo: string;
+  avatarColor: string;
+  text: string;
+  timestamp: number;
+}
+
 export type ClientToHostMessage =
   | {
       type: 'JOIN_REQUEST';
@@ -97,6 +106,11 @@ export type ClientToHostMessage =
       playerId: string;
     }
   | {
+      type: 'CHAT_MESSAGE';
+      playerId: string;
+      text: string;
+    }
+  | {
       type: 'PING';
       sentAt: number;
     };
@@ -107,6 +121,7 @@ export type HostToClientMessage =
       playerId: string;
       pseudo: string;
       state: SanitizedGameState;
+      chatHistory?: ChatMessage[];
     }
   | {
       type: 'JOIN_REJECTED';
@@ -125,6 +140,10 @@ export type HostToClientMessage =
   | {
       type: 'ROOM_CLOSED';
       reason: string;
+    }
+  | {
+      type: 'CHAT_BROADCAST';
+      message: ChatMessage;
     }
   | {
       type: 'PONG';
@@ -157,4 +176,12 @@ export interface AdminRoomSnapshot {
   players: AdminPlayerSnapshot[];
   submissionTargetPseudo?: string;
   submissionProgress?: string;
+}
+
+export interface AdminVisitorInfo {
+  visitorId: string;
+  device: 'Mobile' | 'PC';
+  inRoom: boolean;
+  roomCode?: string;
+  lastSeen: number;
 }
