@@ -16,8 +16,9 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AdminTelemetrySubscriber } from '../services/adminTelemetry';
-import type { AdminRoomSnapshot, GamePhase } from '../types/game';
+import type { AdminRoomSnapshot, AdminVisitorInfo, GamePhase } from '../types/game';
 import { unlockAdminPrivateKey } from '../utils/adminCrypto';
+import { getAnalyticsMeasurementId, isAnalyticsConfigured } from '../utils/analytics';
 import { ImageLightbox } from './ImageLightbox';
 
 const ADMIN_SESSION_KEY = 'devinetete_admin_session';
@@ -51,6 +52,8 @@ export function AdminPanel() {
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [roomsMap, setRoomsMap] = useState<Map<string, AdminRoomSnapshot>>(() => new Map());
+  const [visitors, setVisitors] = useState<AdminVisitorInfo[]>([]);
+  const [uniqueVisitorCount, setUniqueVisitorCount] = useState(0);
   const [brokerStatus, setBrokerStatus] = useState({ connected: 0, total: 2 });
   const [zoomedCard, setZoomedCard] = useState<{
     imageDataUrl: string;
@@ -112,6 +115,10 @@ export function AdminPanel() {
           return next;
         });
       },
+      onVisitorsUpdate: (list, uniqueCount) => {
+        setVisitors(list);
+        setUniqueVisitorCount(uniqueCount);
+      },
       onConnectionStatus: (connected, total) => {
         setBrokerStatus({ connected, total });
       },
@@ -157,6 +164,8 @@ export function AdminPanel() {
     subscriberRef.current = null;
     setPrivateKey(null);
     setRoomsMap(new Map());
+    setVisitors([]);
+    setUniqueVisitorCount(0);
     setLoginError(null);
   };
 
@@ -165,6 +174,10 @@ export function AdminPanel() {
     (sum, r) => sum + r.players.filter((p) => p.connected).length,
     0
   );
+  const mobileVisitors = visitors.filter((v) => v.device === 'Mobile').length;
+  const pcVisitors = visitors.filter((v) => v.device === 'PC').length;
+  const gaConfigured = isAnalyticsConfigured();
+  const gaId = getAnalyticsMeasurementId();
 
   if (!privateKey) {
     return (
@@ -288,7 +301,7 @@ export function AdminPanel() {
                     : 'Connexion...'}
                 </span>
               </div>
-              <div className="mt-0.5 flex items-center gap-3 text-xs text-zinc-400">
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
                 <span data-testid="admin-rooms-count">
                   {rooms.length} partie{rooms.length > 1 ? 's' : ''} en cours
                 </span>
@@ -296,6 +309,18 @@ export function AdminPanel() {
                 <span data-testid="admin-players-count">
                   {totalConnectedPlayers} joueur{totalConnectedPlayers > 1 ? 's' : ''} actif
                   {totalConnectedPlayers > 1 ? 's' : ''}
+                </span>
+                <span>•</span>
+                <span data-testid="admin-visitors-count" className="text-zinc-300">
+                  {visitors.length} visiteur{visitors.length > 1 ? 's' : ''} sur le site ({pcVisitors} PC, {mobileVisitors} Mobile
+                  {uniqueVisitorCount > 0 ? ` • ${uniqueVisitorCount} vus` : ''})
+                </span>
+                <span>•</span>
+                <span
+                  data-testid="admin-ga-status"
+                  className={gaConfigured ? 'text-emerald-300' : 'text-zinc-500'}
+                >
+                  {gaConfigured ? `GA4 actif (${gaId})` : 'GA4 : ID non configuré'}
                 </span>
               </div>
             </div>
