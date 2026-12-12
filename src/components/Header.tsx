@@ -7,8 +7,36 @@ interface HeaderProps {
   phase?: GamePhase;
   roundNumber?: number;
   isMuted: boolean;
+  isFlappyOpen: boolean;
+  flappyBestScore: number;
+  onToggleFlappy: () => void;
   onToggleMute: () => void;
   onLeaveRoom?: () => void;
+}
+
+function MiniAxolotlIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Branchies gauche & droite */}
+      <path d="M5.5 10L2.5 8.5M5.2 12L2 12M5.8 14L2.8 15.5" />
+      <path d="M18.5 10L21.5 8.5M18.8 12L22 12M18.2 14L21.2 15.5" />
+      {/* Tête arrondie mignonne */}
+      <ellipse cx="12" cy="12.5" rx="6.5" ry="5.5" />
+      {/* Yeux & sourire */}
+      <circle cx="9.6" cy="11.6" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="14.4" cy="11.6" r="0.7" fill="currentColor" stroke="none" />
+      <path d="M10.4 14.3c.9.7 2.3.7 3.2 0" />
+    </svg>
+  );
 }
 
 export function Header({
@@ -16,6 +44,9 @@ export function Header({
   phase,
   roundNumber,
   isMuted,
+  isFlappyOpen,
+  flappyBestScore,
+  onToggleFlappy,
   onToggleMute,
   onLeaveRoom,
 }: HeaderProps) {
@@ -68,6 +99,33 @@ export function Header({
               )}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleFlappy}
+            data-testid="flappy-toggle-btn"
+            title="Ouvrir le mini-jeu Flappy Axolotl"
+            aria-pressed={isFlappyOpen}
+            className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition sm:px-3 ${
+              isFlappyOpen
+                ? 'border-zinc-400 bg-zinc-100 text-zinc-950 shadow-sm'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <MiniAxolotlIcon className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">Flappy</span>
+            {flappyBestScore > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                  isFlappyOpen
+                    ? 'bg-zinc-900/15 text-zinc-900'
+                    : 'bg-zinc-800 text-zinc-300'
+                }`}
+              >
+                {flappyBestScore}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
