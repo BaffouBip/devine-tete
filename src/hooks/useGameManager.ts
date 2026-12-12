@@ -8,6 +8,8 @@ import type {
   AnnouncementEvent,
   ChatMessage,
   ClientToHostMessage,
+  FlappyScoreEntry,
+  FloatingReaction,
   GamePhase,
   HostToClientMessage,
   SanitizedGameState,
@@ -33,6 +35,8 @@ export interface ProposalSubmitResult {
 export function useGameManager() {
   const [gameState, setGameState] = useState<SanitizedGameState | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReaction[]>([]);
+  const [flappyLeaderboard, setFlappyLeaderboard] = useState<FlappyScoreEntry[]>([]);
   const [isConnecting, setIsConnecting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [connectionStatusText, setConnectionStatusText] = useState('');
@@ -62,6 +66,7 @@ export function useGameManager() {
 
   const autoResultsTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const reactionTimersRef = useRef<number[]>([]);
 
   const prevEventIdRef = useRef<string | null>(null);
   const prevPhaseRef = useRef<GamePhase | null>(null);
@@ -79,12 +84,33 @@ export function useGameManager() {
       window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
     }
+    if (reactionTimersRef.current.length > 0) {
+      for (const id of reactionTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      reactionTimersRef.current = [];
+    }
   }, []);
 
   const appendChatMessage = useCallback((msg: ChatMessage) => {
     setChatMessages((prev) =>
       prev.some((existing) => existing.id === msg.id) ? prev : [...prev.slice(-79), msg]
     );
+  }, []);
+
+  const appendReaction = useCallback((reaction: FloatingReaction) => {
+    soundEffects.playReactionPop(reaction.emoji);
+    setFloatingReactions((prev) =>
+      prev.some((existing) => existing.id === reaction.id)
+        ? prev
+        : [...prev.slice(-9), reaction]
+    );
+
+    const timerId = window.setTimeout(() => {
+      reactionTimersRef.current = reactionTimersRef.current.filter((id) => id !== timerId);
+      setFloatingReactions((prev) => prev.filter((item) => item.id !== reaction.id));
+    }, 4200);
+    reactionTimersRef.current.push(timerId);
   }, []);
 
   const applyIncomingState = useCallback((nextState: SanitizedGameState) => {
@@ -198,6 +224,37 @@ export function useGameManager() {
     [appendChatMessage]
   );
 
+  const broadcastReaction = useCallback(
+    (reaction: FloatingReaction) => {
+      appendReaction(reaction);
+      const engine = hostEngineRef.current;
+      const transport = transportRef.current;
+      if (!engine || !transport) return;
+
+      for (const client of engine.getConnectedClients()) {
+        transport.sendToClient(client.connectionId, {
+          type: 'REACTION_BROADCAST',
+          reaction,
+        });
+      }
+    },
+    [appendReaction]
+  );
+
+  const broadcastFlappyLeaderboard = useCallback((leaderboard: FlappyScoreEntry[]) => {
+    setFlappyLeaderboard(leaderboard);
+    const engine = hostEngineRef.current;
+    const transport = transportRef.current;
+    if (!engine || !transport) return;
+
+    for (const client of engine.getConnectedClients()) {
+      transport.sendToClient(client.connectionId, {
+        type: 'FLAPPY_LEADERBOARD_SYNC',
+        leaderboard,
+      });
+    }
+  }, []);
+
   const scheduleAutoResultsIfAllResolved = useCallback(() => {
     const engine = hostEngineRef.current;
     if (!engine) return;
@@ -273,6 +330,8 @@ export function useGameManager() {
       cleanupTransportOnly();
       activeClientCredsRef.current = null;
       setChatMessages([]);
+      setFloatingReactions([]);
+      setFlappyLeaderboard([]);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -321,6 +380,7 @@ export function useGameManager() {
                   pseudo: res.pseudo,
                   state: activeEngine.buildSanitizedStateForPlayer(res.playerId),
                   chatHistory: activeEngine.getChatHistory(),
+                  flappyLeaderboard: activeEngine.getFlappyLeaderboard(),
                 });
                 broadcastStateToAll();
                 break;
@@ -370,6 +430,29 @@ export function useGameManager() {
                 const chatMsg = activeEngine.addChatMessage(message.playerId, message.text);
                 if (chatMsg) {
                   broadcastChatMessage(chatMsg);
+                }
+                break;
+              }
+
+              case 'SEND_REACTION': {
+                const reaction = activeEngine.createReaction(
+                  message.playerId,
+                  message.emoji,
+                  message.label
+                );
+                if (reaction) {
+                  broadcastReaction(reaction);
+                }
+                break;
+              }
+
+              case 'UPDATE_FLAPPY_SCORE': {
+                const updatedBoard = activeEngine.recordFlappyScore(
+                  message.playerId,
+                  message.score
+                );
+                if (updatedBoard) {
+                  broadcastFlappyLeaderboard(updatedBoard);
                 }
                 break;
               }
@@ -431,6 +514,8 @@ export function useGameManager() {
     },
     [
       broadcastChatMessage,
+      broadcastFlappyLeaderboard,
+      broadcastReaction,
       broadcastStateToAll,
       cleanupTransportOnly,
       scheduleAutoResultsIfAllResolved,
@@ -510,6 +595,9 @@ export function useGameManager() {
                       return merged.slice(-80);
                     });
                   }
+                  if (Array.isArray(message.flappyLeaderboard)) {
+                    setFlappyLeaderboard(message.flappyLeaderboard);
+                  }
                   applyIncomingState(message.state);
                   finishHandshake({ ok: true });
                   break;
@@ -528,6 +616,16 @@ export function useGameManager() {
 
                 case 'CHAT_BROADCAST': {
                   appendChatMessage(message.message);
+                  break;
+                }
+
+                case 'REACTION_BROADCAST': {
+                  appendReaction(message.reaction);
+                  break;
+                }
+
+                case 'FLAPPY_LEADERBOARD_SYNC': {
+                  setFlappyLeaderboard(message.leaderboard);
                   break;
                 }
 
@@ -553,6 +651,8 @@ export function useGameManager() {
                   cleanupTransportOnly();
                   setGameState(null);
                   setChatMessages([]);
+                  setFloatingReactions([]);
+                  setFlappyLeaderboard([]);
                   setHostClosedReason(message.reason);
                   break;
                 }
@@ -596,7 +696,7 @@ export function useGameManager() {
         return { ok: false, error: msg };
       }
     },
-    [appendChatMessage, applyIncomingState, cleanupTransportOnly]
+    [appendChatMessage, appendReaction, applyIncomingState, cleanupTransportOnly]
   );
 
   const runClientAutoReconnect = useCallback(
@@ -640,6 +740,8 @@ export function useGameManager() {
           cleanupTransportOnly();
           setGameState(null);
           setChatMessages([]);
+          setFloatingReactions([]);
+          setFlappyLeaderboard([]);
           setHostClosedReason(res.error ?? fallbackReason);
           return;
         }
@@ -667,6 +769,8 @@ export function useGameManager() {
         cleanupTransportOnly();
         setGameState(null);
         setChatMessages([]);
+        setFloatingReactions([]);
+        setFlappyLeaderboard([]);
         setHostClosedReason(fallbackReason);
       }
     },
@@ -695,6 +799,8 @@ export function useGameManager() {
       activeClientCredsRef.current = null;
       autoReconnectAbortRef.current = false;
       setChatMessages([]);
+      setFloatingReactions([]);
+      setFlappyLeaderboard([]);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -898,6 +1004,53 @@ export function useGameManager() {
     [broadcastChatMessage]
   );
 
+  const sendReaction = useCallback(
+    (emoji: string, label?: string) => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const reaction = hostEngineRef.current.createReaction(
+          hostEngineRef.current.getHostPlayerId(),
+          emoji,
+          label
+        );
+        if (reaction) {
+          broadcastReaction(reaction);
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'SEND_REACTION',
+        playerId: playerIdRef.current,
+        emoji,
+        label,
+      });
+    },
+    [broadcastReaction]
+  );
+
+  const reportFlappyScore = useCallback(
+    (score: number) => {
+      if (!Number.isFinite(score) || score <= 0) return;
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const updated = hostEngineRef.current.recordFlappyScore(
+          hostEngineRef.current.getHostPlayerId(),
+          score
+        );
+        if (updated) {
+          broadcastFlappyLeaderboard(updated);
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'UPDATE_FLAPPY_SCORE',
+        playerId: playerIdRef.current,
+        score: Math.floor(score),
+      });
+    },
+    [broadcastFlappyLeaderboard]
+  );
+
   const leaveRoom = useCallback(() => {
     autoReconnectAbortRef.current = true;
     activeClientCredsRef.current = null;
@@ -930,6 +1083,8 @@ export function useGameManager() {
     clearStoredSession();
     setGameState(null);
     setChatMessages([]);
+    setFloatingReactions([]);
+    setFlappyLeaderboard([]);
     setToastEvent(null);
     setErrorMessage(null);
 
@@ -962,6 +1117,8 @@ export function useGameManager() {
   return {
     gameState,
     chatMessages,
+    floatingReactions,
+    flappyLeaderboard,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -980,6 +1137,8 @@ export function useGameManager() {
     toggleFoundVote,
     surrenderCard,
     sendChatMessage,
+    sendReaction,
+    reportFlappyScore,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
