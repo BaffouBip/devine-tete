@@ -1,4 +1,6 @@
 import type {
+  AdminPlayerSnapshot,
+  AdminRoomSnapshot,
   AnnouncementEvent,
   GamePhase,
   PlayerRoundStatus,
@@ -367,6 +369,61 @@ export class HostGameEngine {
       canViewerSurrender: this.canPlayerSurrender(viewerId),
       canHostEndRound: this.canHostEndRound(),
       lastEvent: this.lastEvent,
+    };
+  }
+
+  /**
+   * Construit un instantané complet pour la supervision Administrateur (inclut toutes les cartes).
+   * N'est jamais envoyé aux joueurs ni utilisé par `buildSanitizedStateForPlayer`.
+   */
+  public buildAdminSnapshot(): AdminRoomSnapshot {
+    const connectedIds = new Set(this.players.filter((p) => p.connected).map((p) => p.id));
+    const hostPseudo =
+      this.players.find((p) => p.id === this.hostPlayerId)?.pseudo ?? 'Hôte';
+
+    const adminPlayers: AdminPlayerSnapshot[] = this.players.map((p) => {
+      const validVotes = Array.from(p.foundVotes).filter(
+        (vid) => vid !== p.id && connectedIds.has(vid)
+      );
+      const requiredVotes = Math.max(
+        0,
+        this.players.filter((other) => other.connected && other.id !== p.id).length
+      );
+      const secret = this.secretAssignments.get(p.id);
+
+      return {
+        id: p.id,
+        pseudo: p.pseudo,
+        isHost: p.isHost,
+        connected: p.connected,
+        avatarColor: p.avatarColor,
+        status: p.status,
+        foundRank: p.foundRank,
+        voteCount: validVotes.length,
+        requiredVotes,
+        card: secret
+          ? {
+              imageDataUrl: secret.imageDataUrl,
+              label: secret.label,
+              proposedByPseudo: secret.proposedByPseudo,
+            }
+          : null,
+      };
+    });
+
+    const sub = this.buildSubmissionView(this.hostPlayerId);
+
+    return {
+      roomCode: this.roomCode,
+      phase: this.phase,
+      roundNumber: this.roundNumber,
+      hostPseudo,
+      updatedAt: Date.now(),
+      players: adminPlayers,
+      submissionTargetPseudo: sub?.targetPseudo,
+      submissionProgress: sub
+        ? `Joueur ${sub.currentTargetNumber}/${sub.totalTargets} (${sub.submittedCount}/${sub.requiredCount} propositions)`
+        : undefined,
     };
   }
 
