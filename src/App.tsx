@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Info, PartyPopper } from 'lucide-react';
+import { AdminPanel } from './components/AdminPanel';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
@@ -8,7 +10,19 @@ import { ResultsScreen } from './components/ResultsScreen';
 import { SubmissionScreen } from './components/SubmissionScreen';
 import { useGameManager } from './hooks/useGameManager';
 
-export function App() {
+function isAdminRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname;
+  if (p.endsWith('/admin') || p.endsWith('/admin/')) {
+    const base = p.endsWith('/admin/') ? '../#/admin' : './#/admin';
+    window.location.replace(base);
+    return true;
+  }
+  if (window.location.hash.startsWith('#/admin')) return true;
+  return new URLSearchParams(window.location.search).get('admin') === '1';
+}
+
+function GameView() {
   const {
     gameState,
     isConnecting,
@@ -135,6 +149,22 @@ export function App() {
       )}
     </div>
   );
+}
+
+export function App() {
+  const [adminMode, setAdminMode] = useState<boolean>(() => isAdminRoute());
+
+  useEffect(() => {
+    const onRouteChange = () => setAdminMode(isAdminRoute());
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('popstate', onRouteChange);
+    };
+  }, []);
+
+  return adminMode ? <AdminPanel /> : <GameView />;
 }
 
 export default App;
