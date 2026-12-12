@@ -39,6 +39,68 @@
   transform: rotateY(180deg);
 }
 
+/* Animations des réactions flottantes façon Snapchat (nuée + étiquette unique) */
+@keyframes snap-emoji-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 36px, 0) scale(0.45) rotate(0deg);
+  }
+  10% {
+    opacity: 1;
+    transform: translate3d(-50%, -26px, 0) scale(calc(var(--scale, 1) * 1.12)) rotate(calc(var(--tilt, 10deg) * -0.45));
+  }
+  26% {
+    opacity: 1;
+    transform: translate3d(calc(-50% + var(--sway, 20px) * 0.5), -24vh, 0) scale(var(--scale, 1)) rotate(var(--tilt, 10deg));
+  }
+  55% {
+    opacity: 0.98;
+    transform: translate3d(calc(-50% - var(--sway, 20px) * 0.6), -54vh, 0) scale(calc(var(--scale, 1) * 1.04)) rotate(calc(var(--tilt, 10deg) * -0.75));
+  }
+  82% {
+    opacity: 0.85;
+    transform: translate3d(calc(-50% + var(--sway, 20px) * 0.8), -80vh, 0) scale(calc(var(--scale, 1) * 0.96)) rotate(calc(var(--tilt, 10deg) * 0.55));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(-50% + var(--sway, 20px) * 0.2), -98vh, 0) scale(calc(var(--scale, 1) * 0.8)) rotate(0deg);
+  }
+}
+
+@keyframes snap-label-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 24px, 0) scale(0.8);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(-50%, -24px, 0) scale(1.03);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(-50%, -18vh, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -30vh, 0) scale(0.95);
+  }
+}
+
+.animate-snap-emoji {
+  animation-name: snap-emoji-rise;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+
+.animate-snap-label {
+  animation-name: snap-label-rise;
+  animation-duration: 2.9s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
 /* Scrollbar discrète en Dark Mode */
 ::-webkit-scrollbar {
   width: 8px;

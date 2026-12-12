@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Info, Loader2, PartyPopper } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { ChatDrawer } from './components/ChatDrawer';
+import { FlappyAxolotlDrawer } from './components/FlappyAxolotlDrawer';
+import { FloatingReactions } from './components/FloatingReactions';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
@@ -11,6 +13,18 @@ import { ResultsScreen } from './components/ResultsScreen';
 import { SubmissionScreen } from './components/SubmissionScreen';
 import { useGameManager } from './hooks/useGameManager';
 import { SiteVisitorBeacon } from './services/adminTelemetry';
+
+const FLAPPY_BEST_STORAGE_KEY = 'devinetete_flappy_best';
+
+function loadFlappyBest(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = Number(window.localStorage.getItem(FLAPPY_BEST_STORAGE_KEY) || '0');
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  } catch {
+    return 0;
+  }
+}
 
 function isAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -28,6 +42,8 @@ function GameView() {
   const {
     gameState,
     chatMessages,
+    floatingReactions,
+    flappyLeaderboard,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -46,12 +62,38 @@ function GameView() {
     toggleFoundVote,
     surrenderCard,
     sendChatMessage,
+    sendReaction,
+    reportFlappyScore,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
     clearError,
     acknowledgeHostClosed,
   } = useGameManager();
+
+  const [isFlappyOpen, setIsFlappyOpen] = useState(false);
+  const [flappyBestScore, setFlappyBestScore] = useState<number>(() => loadFlappyBest());
+
+  const handleNewFlappyBest = (best: number) => {
+    setFlappyBestScore((prev) => {
+      const next = Math.max(prev, Math.floor(best));
+      try {
+        window.localStorage.setItem(FLAPPY_BEST_STORAGE_KEY, String(next));
+      } catch {
+        // Ignorer
+      }
+      return next;
+    });
+    if (gameState) {
+      reportFlappyScore(best);
+    }
+  };
+
+  const handleFlappyRunFinished = (score: number) => {
+    if (gameState && score > 0) {
+      reportFlappyScore(score);
+    }
+  };
 
   const visitorBeaconRef = useRef<SiteVisitorBeacon | null>(null);
 
@@ -76,6 +118,9 @@ function GameView() {
         phase={gameState?.phase}
         roundNumber={gameState?.roundNumber}
         isMuted={isMuted}
+        isFlappyOpen={isFlappyOpen}
+        flappyBestScore={flappyBestScore}
+        onToggleFlappy={() => setIsFlappyOpen((prev) => !prev)}
         onToggleMute={toggleMute}
         onLeaveRoom={gameState ? leaveRoom : undefined}
       />
@@ -116,7 +161,7 @@ function GameView() {
         </div>
       )}
 
-      <main className="flex flex-1 flex-col">
+      <main className={`flex flex-1 flex-col ${gameState ? 'pb-24' : ''}`}>
         {!gameState && (
           <HomeScreen
             defaultPseudo={defaultPseudo}
@@ -175,14 +220,32 @@ function GameView() {
         )}
       </main>
 
-      {/* Chat live disponible dès qu'on est dans une salle */}
+      {/* Chat live et réactions flottantes disponibles dès qu'on est dans une salle */}
       {gameState && (
-        <ChatDrawer
-          messages={chatMessages}
-          viewerId={gameState.viewerId}
-          onSendMessage={sendChatMessage}
-        />
+        <>
+          <FloatingReactions
+            reactions={floatingReactions}
+            onSendReaction={sendReaction}
+          />
+          <ChatDrawer
+            messages={chatMessages}
+            viewerId={gameState.viewerId}
+            onSendMessage={sendChatMessage}
+          />
+        </>
       )}
+
+      {/* Mini-jeu Flappy Axolotl accessible à tout moment via le header */}
+      <FlappyAxolotlDrawer
+        isOpen={isFlappyOpen}
+        onClose={() => setIsFlappyOpen(false)}
+        personalBest={flappyBestScore}
+        onNewPersonalBest={handleNewFlappyBest}
+        onRunFinished={handleFlappyRunFinished}
+        roomLeaderboard={flappyLeaderboard}
+        viewerId={gameState?.viewerId}
+        inRoom={Boolean(gameState)}
+      />
 
       {hostClosedReason && (
         <HostDisconnectedModal
