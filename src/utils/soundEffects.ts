@@ -79,6 +79,40 @@ class SoundEffectsManager {
     }
   }
 
+  private playGlideTone(
+    startFreq: number,
+    endFreq: number,
+    startOffset: number,
+    duration: number,
+    type: OscillatorType = 'sine',
+    peakGain = 0.05
+  ): void {
+    const ctx = this.getAudioContext();
+    if (!ctx) return;
+
+    try {
+      const now = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, startFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch {
+      // Ignorer erreurs Web Audio
+    }
+  }
+
   public playProposalReceived(): void {
     this.playTone(587.33, 0, 0.12, 'triangle', 0.06); // D5
     this.playTone(880.0, 0.08, 0.16, 'triangle', 0.06); // A5
@@ -103,6 +137,36 @@ class SoundEffectsManager {
     } else {
       this.playTone(440.0, 0, 0.08, 'sine', 0.04);
     }
+  }
+
+  public playReactionPop(emoji?: string): void {
+    if (emoji === '❄️') {
+      this.playGlideTone(620, 440, 0, 0.11, 'sine', 0.042);
+    } else if (emoji === '🔥' || emoji === '👏') {
+      this.playGlideTone(480, 740, 0, 0.1, 'triangle', 0.045);
+    } else {
+      this.playGlideTone(520, 680, 0, 0.1, 'sine', 0.042);
+    }
+  }
+
+  public playAxoSwim(): void {
+    this.playGlideTone(250, 560, 0, 0.095, 'sine', 0.05);
+  }
+
+  public playAxoScore(): void {
+    this.playTone(783.99, 0, 0.09, 'triangle', 0.055); // G5
+    this.playTone(1046.5, 0.06, 0.14, 'triangle', 0.055); // C6
+  }
+
+  public playAxoBiome(): void {
+    this.playTone(523.25, 0, 0.1, 'sine', 0.045); // C5
+    this.playTone(659.25, 0.07, 0.1, 'sine', 0.045); // E5
+    this.playTone(783.99, 0.14, 0.12, 'sine', 0.045); // G5
+    this.playTone(1046.5, 0.21, 0.2, 'sine', 0.05); // C6
+  }
+
+  public playAxoBonk(): void {
+    this.playGlideTone(220, 95, 0, 0.14, 'sine', 0.06);
   }
 }
 
