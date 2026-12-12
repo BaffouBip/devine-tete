@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { HostGameEngine } from '../services/hostGameEngine';
+import { AdminTelemetryPublisher } from '../services/adminTelemetry';
 import { createNetworkService } from '../services/networkService';
 import type { INetworkTransport } from '../services/networkTypes';
 import type {
@@ -42,6 +43,7 @@ export function useGameManager() {
 
   const transportRef = useRef<INetworkTransport | null>(null);
   const hostEngineRef = useRef<HostGameEngine | null>(null);
+  const adminTelemetryRef = useRef<AdminTelemetryPublisher | null>(null);
   const playerIdRef = useRef<string>(generatePlayerId());
   const roleRef = useRef<'host' | 'client' | null>(null);
 
@@ -149,6 +151,7 @@ export function useGameManager() {
 
     const hostState = engine.buildSanitizedStateForPlayer(engine.getHostPlayerId());
     applyIncomingState(hostState);
+    adminTelemetryRef.current?.publishSnapshot(engine.buildAdminSnapshot());
   }, [applyIncomingState]);
 
   const scheduleAutoResultsIfAllResolved = useCallback(() => {
@@ -174,6 +177,10 @@ export function useGameManager() {
 
   const cleanupTransportOnly = useCallback(() => {
     clearTimers();
+    if (adminTelemetryRef.current) {
+      adminTelemetryRef.current.stop();
+      adminTelemetryRef.current = null;
+    }
     if (transportRef.current) {
       transportRef.current.disconnect();
       transportRef.current = null;
@@ -328,6 +335,12 @@ export function useGameManager() {
             setErrorMessage(msg);
           },
         });
+
+        const telemetry = new AdminTelemetryPublisher();
+        adminTelemetryRef.current = telemetry;
+        void telemetry.start(normalizedCode, () =>
+          hostEngineRef.current ? hostEngineRef.current.buildAdminSnapshot() : null
+        );
 
         broadcastStateToAll();
         setIsConnecting(false);
@@ -657,6 +670,10 @@ export function useGameManager() {
     transportRef.current = null;
     hostEngineRef.current = null;
     roleRef.current = null;
+    if (adminTelemetryRef.current) {
+      adminTelemetryRef.current.stop();
+      adminTelemetryRef.current = null;
+    }
     clearTimers();
     clearStoredSession();
     setGameState(null);
