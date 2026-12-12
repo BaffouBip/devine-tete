@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { HostGameEngine } from '../services/hostGameEngine';
 import { AdminTelemetryPublisher } from '../services/adminTelemetry';
+import { HostGameEngine } from '../services/hostGameEngine';
 import { createNetworkService } from '../services/networkService';
 import type { INetworkTransport } from '../services/networkTypes';
 import type {
   AnnouncementEvent,
+  ChatMessage,
   ClientToHostMessage,
   GamePhase,
   HostToClientMessage,
   SanitizedGameState,
 } from '../types/game';
+import { trackEvent } from '../utils/analytics';
 import { isValidRoomCode, normalizeRoomCode } from '../utils/roomCode';
 import {
   clearStoredSession,
@@ -30,7 +32,9 @@ export interface ProposalSubmitResult {
 
 export function useGameManager() {
   const [gameState, setGameState] = useState<SanitizedGameState | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [connectionStatusText, setConnectionStatusText] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastEvent, setToastEvent] = useState<AnnouncementEvent | null>(null);
@@ -46,6 +50,15 @@ export function useGameManager() {
   const adminTelemetryRef = useRef<AdminTelemetryPublisher | null>(null);
   const playerIdRef = useRef<string>(generatePlayerId());
   const roleRef = useRef<'host' | 'client' | null>(null);
+
+  const activeClientCredsRef = useRef<{
+    pseudo: string;
+    roomCode: string;
+    playerId: string;
+  } | null>(null);
+  const isReconnectingRef = useRef<boolean>(false);
+  const autoReconnectAbortRef = useRef<boolean>(false);
+  const wakeRetryWaitRef = useRef<(() => void) | null>(null);
 
   const autoResultsTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -68,6 +81,12 @@ export function useGameManager() {
     }
   }, []);
 
+  const appendChatMessage = useCallback((msg: ChatMessage) => {
+    setChatMessages((prev) =>
+      prev.some((existing) => existing.id === msg.id) ? prev : [...prev.slice(-79), msg]
+    );
+  }, []);
+
   const applyIncomingState = useCallback((nextState: SanitizedGameState) => {
     setGameState(nextState);
 
@@ -85,7 +104,7 @@ export function useGameManager() {
       }
     }
 
-    // Sons et confettis sur les transitions d'événements
+    // Sons, confettis et événements Analytics sur les transitions d'états
     if (nextState.lastEvent && nextState.lastEvent.id !== prevEventIdRef.current) {
       prevEventIdRef.current = nextState.lastEvent.id;
       setToastEvent(nextState.lastEvent);
@@ -99,6 +118,7 @@ export function useGameManager() {
 
       if (nextState.lastEvent.type === 'CARD_FOUND') {
         soundEffects.playCardFound();
+        trackEvent('card_found', { rank: nextState.lastEvent.rank ?? 0 });
         try {
           confetti({
             particleCount: 75,
@@ -114,6 +134,13 @@ export function useGameManager() {
 
     if (nextState.phase === 'PLAYING' && prevPhaseRef.current === 'SUBMISSION') {
       soundEffects.playRoundStart();
+    }
+
+    if (nextState.phase === 'RESULTS' && prevPhaseRef.current === 'PLAYING') {
+      trackEvent('round_completed', {
+        round: nextState.roundNumber,
+        players: nextState.players.length,
+      });
     }
 
     if (nextState.phase === 'SUBMISSION' && nextState.submission) {
@@ -154,6 +181,23 @@ export function useGameManager() {
     adminTelemetryRef.current?.publishSnapshot(engine.buildAdminSnapshot());
   }, [applyIncomingState]);
 
+  const broadcastChatMessage = useCallback(
+    (chatMsg: ChatMessage) => {
+      appendChatMessage(chatMsg);
+      const engine = hostEngineRef.current;
+      const transport = transportRef.current;
+      if (!engine || !transport) return;
+
+      for (const client of engine.getConnectedClients()) {
+        transport.sendToClient(client.connectionId, {
+          type: 'CHAT_BROADCAST',
+          message: chatMsg,
+        });
+      }
+    },
+    [appendChatMessage]
+  );
+
   const scheduleAutoResultsIfAllResolved = useCallback(() => {
     const engine = hostEngineRef.current;
     if (!engine) return;
@@ -177,6 +221,11 @@ export function useGameManager() {
 
   const cleanupTransportOnly = useCallback(() => {
     clearTimers();
+    autoReconnectAbortRef.current = true;
+    isReconnectingRef.current = false;
+    wakeRetryWaitRef.current?.();
+    wakeRetryWaitRef.current = null;
+
     if (adminTelemetryRef.current) {
       adminTelemetryRef.current.stop();
       adminTelemetryRef.current = null;
@@ -191,7 +240,16 @@ export function useGameManager() {
   }, [clearTimers]);
 
   useEffect(() => {
+    const onWake = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        wakeRetryWaitRef.current?.();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     return () => {
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
       cleanupTransportOnly();
     };
   }, [cleanupTransportOnly]);
@@ -213,11 +271,14 @@ export function useGameManager() {
       }
 
       cleanupTransportOnly();
+      activeClientCredsRef.current = null;
+      setChatMessages([]);
+      setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
       setRestorableSession(null);
       setIsConnecting(true);
-      setConnectionStatusText(`Création de la salle ${normalizedCode} via WebRTC...`);
+      setConnectionStatusText(`Création de la salle ${normalizedCode}...`);
 
       const hostPlayerId = generatePlayerId();
       playerIdRef.current = hostPlayerId;
@@ -259,6 +320,7 @@ export function useGameManager() {
                   playerId: res.playerId,
                   pseudo: res.pseudo,
                   state: activeEngine.buildSanitizedStateForPlayer(res.playerId),
+                  chatHistory: activeEngine.getChatHistory(),
                 });
                 broadcastStateToAll();
                 break;
@@ -304,6 +366,14 @@ export function useGameManager() {
                 break;
               }
 
+              case 'CHAT_MESSAGE': {
+                const chatMsg = activeEngine.addChatMessage(message.playerId, message.text);
+                if (chatMsg) {
+                  broadcastChatMessage(chatMsg);
+                }
+                break;
+              }
+
               case 'LEAVE_ROOM': {
                 const changed = activeEngine.handlePlayerDisconnected(connectionId);
                 if (changed) {
@@ -343,6 +413,7 @@ export function useGameManager() {
         );
 
         broadcastStateToAll();
+        trackEvent('room_created', { room_code: normalizedCode });
         setIsConnecting(false);
         setConnectionStatusText('');
         return true;
@@ -358,7 +429,248 @@ export function useGameManager() {
         return false;
       }
     },
-    [broadcastStateToAll, cleanupTransportOnly, scheduleAutoResultsIfAllResolved]
+    [
+      broadcastChatMessage,
+      broadcastStateToAll,
+      cleanupTransportOnly,
+      scheduleAutoResultsIfAllResolved,
+    ]
+  );
+
+  const attemptClientConnectOnce = useCallback(
+    async (
+      cleanPseudo: string,
+      normalizedCode: string,
+      playerId: string,
+      onUnexpectedDrop: (reason: string) => void
+    ): Promise<{ ok: boolean; rejected?: boolean; error?: string }> => {
+      if (transportRef.current) {
+        transportRef.current.disconnect();
+        transportRef.current = null;
+      }
+
+      const transport = createNetworkService();
+      transportRef.current = transport;
+      roleRef.current = 'client';
+      playerIdRef.current = playerId;
+
+      let resolveHandshake: ((res: { ok: boolean; rejected?: boolean; error?: string }) => void) | null =
+        null;
+      let handshakeDone = false;
+
+      const finishHandshake = (res: { ok: boolean; rejected?: boolean; error?: string }) => {
+        if (handshakeDone) return;
+        handshakeDone = true;
+        if (!res.ok) {
+          if (transportRef.current === transport) {
+            transport.disconnect();
+            transportRef.current = null;
+          }
+        }
+        resolveHandshake?.(res);
+      };
+
+      const handshakePromise = new Promise<{
+        ok: boolean;
+        rejected?: boolean;
+        error?: string;
+      }>((resolve) => {
+        resolveHandshake = resolve;
+      });
+
+      const handshakeTimer = window.setTimeout(() => {
+        finishHandshake({
+          ok: false,
+          error: "L'hôte n'a pas répondu à la demande de connexion dans le délai imparti.",
+        });
+      }, 20000);
+
+      try {
+        await transport.joinRoom(
+          normalizedCode,
+          {
+            onHostMessage: (message: HostToClientMessage) => {
+              switch (message.type) {
+                case 'JOIN_ACCEPTED': {
+                  window.clearTimeout(handshakeTimer);
+                  playerIdRef.current = message.playerId;
+                  activeClientCredsRef.current = {
+                    pseudo: cleanPseudo,
+                    roomCode: normalizedCode,
+                    playerId: message.playerId,
+                  };
+                  if (Array.isArray(message.chatHistory)) {
+                    setChatMessages((prev) => {
+                      const merged = [...prev];
+                      for (const m of message.chatHistory!) {
+                        if (!merged.some((e) => e.id === m.id)) {
+                          merged.push(m);
+                        }
+                      }
+                      return merged.slice(-80);
+                    });
+                  }
+                  applyIncomingState(message.state);
+                  finishHandshake({ ok: true });
+                  break;
+                }
+
+                case 'JOIN_REJECTED': {
+                  window.clearTimeout(handshakeTimer);
+                  finishHandshake({ ok: false, rejected: true, error: message.reason });
+                  break;
+                }
+
+                case 'STATE_SYNC': {
+                  applyIncomingState(message.state);
+                  break;
+                }
+
+                case 'CHAT_BROADCAST': {
+                  appendChatMessage(message.message);
+                  break;
+                }
+
+                case 'PROPOSAL_ACK': {
+                  if (pendingProposalResolverRef.current) {
+                    const resolver = pendingProposalResolverRef.current;
+                    pendingProposalResolverRef.current = null;
+                    resolver({
+                      ok: message.accepted,
+                      error: message.reason,
+                    });
+                  }
+                  break;
+                }
+
+                case 'ROOM_CLOSED': {
+                  window.clearTimeout(handshakeTimer);
+                  activeClientCredsRef.current = null;
+                  autoReconnectAbortRef.current = true;
+                  isReconnectingRef.current = false;
+                  setIsReconnecting(false);
+                  clearStoredSession();
+                  cleanupTransportOnly();
+                  setGameState(null);
+                  setChatMessages([]);
+                  setHostClosedReason(message.reason);
+                  break;
+                }
+
+                case 'PONG': {
+                  break;
+                }
+              }
+            },
+            onHostDisconnected: (reason: string) => {
+              window.clearTimeout(handshakeTimer);
+              if (!handshakeDone) {
+                finishHandshake({ ok: false, error: reason });
+                return;
+              }
+              if (transportRef.current === transport) {
+                onUnexpectedDrop(reason);
+              }
+            },
+            onTransportError: (msg: string) => {
+              setErrorMessage(msg);
+            },
+          },
+          15000
+        );
+
+        transport.sendToHost({
+          type: 'JOIN_REQUEST',
+          playerId,
+          pseudo: cleanPseudo,
+        });
+
+        return await handshakePromise;
+      } catch (err) {
+        window.clearTimeout(handshakeTimer);
+        const msg =
+          err instanceof Error
+            ? err.message
+            : `Impossible de rejoindre la salle « ${normalizedCode} ».`;
+        finishHandshake({ ok: false, error: msg });
+        return { ok: false, error: msg };
+      }
+    },
+    [appendChatMessage, applyIncomingState, cleanupTransportOnly]
+  );
+
+  const runClientAutoReconnect = useCallback(
+    async (fallbackReason: string) => {
+      const creds = activeClientCredsRef.current;
+      if (!creds || isReconnectingRef.current) return;
+
+      isReconnectingRef.current = true;
+      autoReconnectAbortRef.current = false;
+      setIsReconnecting(true);
+
+      const delays = [1000, 2500, 4500, 7500];
+
+      for (let i = 0; i < delays.length; i++) {
+        if (autoReconnectAbortRef.current || !activeClientCredsRef.current) {
+          isReconnectingRef.current = false;
+          setIsReconnecting(false);
+          return;
+        }
+
+        const res = await attemptClientConnectOnce(
+          creds.pseudo,
+          creds.roomCode,
+          creds.playerId,
+          (dropReason) => {
+            void runClientAutoReconnect(dropReason);
+          }
+        );
+
+        if (res.ok) {
+          isReconnectingRef.current = false;
+          setIsReconnecting(false);
+          return;
+        }
+
+        if (res.rejected) {
+          activeClientCredsRef.current = null;
+          isReconnectingRef.current = false;
+          setIsReconnecting(false);
+          clearStoredSession();
+          cleanupTransportOnly();
+          setGameState(null);
+          setChatMessages([]);
+          setHostClosedReason(res.error ?? fallbackReason);
+          return;
+        }
+
+        if (i < delays.length - 1 && !autoReconnectAbortRef.current) {
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(() => {
+              wakeRetryWaitRef.current = null;
+              resolve();
+            }, delays[i]);
+            wakeRetryWaitRef.current = () => {
+              window.clearTimeout(timer);
+              wakeRetryWaitRef.current = null;
+              resolve();
+            };
+          });
+        }
+      }
+
+      isReconnectingRef.current = false;
+      setIsReconnecting(false);
+      if (!autoReconnectAbortRef.current) {
+        activeClientCredsRef.current = null;
+        clearStoredSession();
+        cleanupTransportOnly();
+        setGameState(null);
+        setChatMessages([]);
+        setHostClosedReason(fallbackReason);
+      }
+    },
+    [attemptClientConnectOnce, cleanupTransportOnly]
   );
 
   const joinRoom = useCallback(
@@ -380,6 +692,10 @@ export function useGameManager() {
       }
 
       cleanupTransportOnly();
+      activeClientCredsRef.current = null;
+      autoReconnectAbortRef.current = false;
+      setChatMessages([]);
+      setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
       setRestorableSession(null);
@@ -387,128 +703,34 @@ export function useGameManager() {
       setConnectionStatusText(`Connexion à la salle ${normalizedCode}...`);
 
       const playerId = reconnectPlayerId || generatePlayerId();
-      playerIdRef.current = playerId;
-      roleRef.current = 'client';
       saveLastPseudo(cleanPseudo);
       setDefaultPseudo(cleanPseudo);
 
-      const transport = createNetworkService();
-      transportRef.current = transport;
-
-      let resolveHandshake: ((ok: boolean) => void) | null = null;
-      let handshakeDone = false;
-
-      const finishHandshake = (ok: boolean, rejectMsg?: string) => {
-        if (handshakeDone) return;
-        handshakeDone = true;
-        setIsConnecting(false);
-        setConnectionStatusText('');
-        if (!ok) {
-          if (rejectMsg) setErrorMessage(rejectMsg);
-          cleanupTransportOnly();
+      const res = await attemptClientConnectOnce(
+        cleanPseudo,
+        normalizedCode,
+        playerId,
+        (reason) => {
+          void runClientAutoReconnect(reason);
         }
-        resolveHandshake?.(ok);
-      };
+      );
 
-      const handshakePromise = new Promise<boolean>((resolve) => {
-        resolveHandshake = resolve;
-      });
+      setIsConnecting(false);
+      setConnectionStatusText('');
 
-      const handshakeTimer = window.setTimeout(() => {
-        finishHandshake(
-          false,
-          "L'hôte n'a pas répondu à la demande de connexion dans le délai imparti."
-        );
-      }, 20000);
-
-      try {
-        await transport.joinRoom(
-          normalizedCode,
-          {
-            onHostMessage: (message: HostToClientMessage) => {
-              switch (message.type) {
-                case 'JOIN_ACCEPTED': {
-                  window.clearTimeout(handshakeTimer);
-                  playerIdRef.current = message.playerId;
-                  applyIncomingState(message.state);
-                  finishHandshake(true);
-                  break;
-                }
-
-                case 'JOIN_REJECTED': {
-                  window.clearTimeout(handshakeTimer);
-                  finishHandshake(false, message.reason);
-                  break;
-                }
-
-                case 'STATE_SYNC': {
-                  applyIncomingState(message.state);
-                  break;
-                }
-
-                case 'PROPOSAL_ACK': {
-                  if (pendingProposalResolverRef.current) {
-                    const resolver = pendingProposalResolverRef.current;
-                    pendingProposalResolverRef.current = null;
-                    resolver({
-                      ok: message.accepted,
-                      error: message.reason,
-                    });
-                  }
-                  break;
-                }
-
-                case 'ROOM_CLOSED': {
-                  window.clearTimeout(handshakeTimer);
-                  clearStoredSession();
-                  cleanupTransportOnly();
-                  setGameState(null);
-                  setHostClosedReason(message.reason);
-                  break;
-                }
-
-                case 'PONG': {
-                  break;
-                }
-              }
-            },
-            onHostDisconnected: (reason: string) => {
-              window.clearTimeout(handshakeTimer);
-              if (!handshakeDone) {
-                finishHandshake(false, reason);
-                return;
-              }
-              clearStoredSession();
-              cleanupTransportOnly();
-              setGameState(null);
-              setHostClosedReason(reason);
-            },
-            onTransportError: (msg: string) => {
-              setErrorMessage(msg);
-            },
-          },
-          15000
-        );
-
-        transport.sendToHost({
-          type: 'JOIN_REQUEST',
-          playerId,
-          pseudo: cleanPseudo,
-        });
-
-        return await handshakePromise;
-      } catch (err) {
-        window.clearTimeout(handshakeTimer);
-        finishHandshake(
-          false,
-          err instanceof Error
-            ? err.message
-            : `Impossible de rejoindre la salle « ${normalizedCode} ».`
+      if (!res.ok) {
+        activeClientCredsRef.current = null;
+        cleanupTransportOnly();
+        setErrorMessage(
+          res.error ?? `Impossible de rejoindre la salle « ${normalizedCode} ».`
         );
         return false;
       }
+
+      trackEvent('room_joined', { room_code: normalizedCode });
+      return true;
     },
-    [applyIncomingState, cleanupTransportOnly]
+    [attemptClientConnectOnce, cleanupTransportOnly, runClientAutoReconnect]
   );
 
   const startGame = useCallback(() => {
@@ -521,6 +743,7 @@ export function useGameManager() {
     }
     setErrorMessage(null);
     soundEffects.playRoundStart();
+    trackEvent('game_started', { room_code: engine.getRoomCode() });
     broadcastStateToAll();
   }, [broadcastStateToAll]);
 
@@ -650,7 +873,37 @@ export function useGameManager() {
     });
   }, [broadcastStateToAll, scheduleAutoResultsIfAllResolved]);
 
+  const sendChatMessage = useCallback(
+    (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const msg = hostEngineRef.current.addChatMessage(
+          hostEngineRef.current.getHostPlayerId(),
+          clean
+        );
+        if (msg) {
+          broadcastChatMessage(msg);
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'CHAT_MESSAGE',
+        playerId: playerIdRef.current,
+        text: clean,
+      });
+    },
+    [broadcastChatMessage]
+  );
+
   const leaveRoom = useCallback(() => {
+    autoReconnectAbortRef.current = true;
+    activeClientCredsRef.current = null;
+    isReconnectingRef.current = false;
+    setIsReconnecting(false);
+
     if (roleRef.current === 'host' && hostEngineRef.current && transportRef.current) {
       for (const client of hostEngineRef.current.getConnectedClients()) {
         transportRef.current.sendToClient(client.connectionId, {
@@ -665,7 +918,6 @@ export function useGameManager() {
       });
     }
 
-    // Laisser un micro-délai pour que le message LEAVE_ROOM/ROOM_CLOSED parte sur le DataChannel
     const transportToClose = transportRef.current;
     transportRef.current = null;
     hostEngineRef.current = null;
@@ -677,6 +929,7 @@ export function useGameManager() {
     clearTimers();
     clearStoredSession();
     setGameState(null);
+    setChatMessages([]);
     setToastEvent(null);
     setErrorMessage(null);
 
@@ -708,7 +961,9 @@ export function useGameManager() {
 
   return {
     gameState,
+    chatMessages,
     isConnecting,
+    isReconnecting,
     connectionStatusText,
     errorMessage,
     toastEvent,
@@ -724,6 +979,7 @@ export function useGameManager() {
     submitProposal,
     toggleFoundVote,
     surrenderCard,
+    sendChatMessage,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
