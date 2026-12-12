@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Info, PartyPopper } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Info, Loader2, PartyPopper } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
+import { ChatDrawer } from './components/ChatDrawer';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
@@ -9,6 +10,7 @@ import { LobbyScreen } from './components/LobbyScreen';
 import { ResultsScreen } from './components/ResultsScreen';
 import { SubmissionScreen } from './components/SubmissionScreen';
 import { useGameManager } from './hooks/useGameManager';
+import { SiteVisitorBeacon } from './services/adminTelemetry';
 
 function isAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -25,7 +27,9 @@ function isAdminRoute(): boolean {
 function GameView() {
   const {
     gameState,
+    chatMessages,
     isConnecting,
+    isReconnecting,
     connectionStatusText,
     errorMessage,
     toastEvent,
@@ -41,12 +45,29 @@ function GameView() {
     submitProposal,
     toggleFoundVote,
     surrenderCard,
+    sendChatMessage,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
     clearError,
     acknowledgeHostClosed,
   } = useGameManager();
+
+  const visitorBeaconRef = useRef<SiteVisitorBeacon | null>(null);
+
+  useEffect(() => {
+    const beacon = new SiteVisitorBeacon();
+    visitorBeaconRef.current = beacon;
+    void beacon.start();
+    return () => {
+      beacon.stop();
+      visitorBeaconRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    visitorBeaconRef.current?.updateRoomState(gameState?.roomCode);
+  }, [gameState?.roomCode]);
 
   return (
     <div className="app-bg-mesh flex min-h-screen flex-col text-zinc-100">
@@ -58,6 +79,19 @@ function GameView() {
         onToggleMute={toggleMute}
         onLeaveRoom={gameState ? leaveRoom : undefined}
       />
+
+      {/* Bannière discrète de reconnexion automatique après mise en veille */}
+      {isReconnecting && gameState && (
+        <div
+          data-testid="reconnecting-banner"
+          className="border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-center text-xs font-medium text-amber-200"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Connexion mise en veille — Reconnexion automatique à la salle...</span>
+          </span>
+        </div>
+      )}
 
       {/* Notification flottante des événements de partie */}
       {toastEvent && gameState && (
@@ -140,6 +174,15 @@ function GameView() {
           />
         )}
       </main>
+
+      {/* Chat live disponible dès qu'on est dans une salle */}
+      {gameState && (
+        <ChatDrawer
+          messages={chatMessages}
+          viewerId={gameState.viewerId}
+          onSendMessage={sendChatMessage}
+        />
+      )}
 
       {hostClosedReason && (
         <HostDisconnectedModal
