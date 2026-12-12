@@ -3,6 +3,8 @@ import type {
   AdminRoomSnapshot,
   AnnouncementEvent,
   ChatMessage,
+  FlappyScoreEntry,
+  FloatingReaction,
   GamePhase,
   PlayerRoundStatus,
   PublicPlayerView,
@@ -24,6 +26,7 @@ const AVATAR_PALETTE = [
 ];
 
 const MAX_PLAYERS = 8;
+const ALLOWED_REACTION_EMOJIS = new Set(['🔥', '❄️', '😂', '💀', '🤯', '👏']);
 
 interface HostPlayerRecord {
   id: string;
@@ -77,6 +80,8 @@ export class HostGameEngine {
   private lastEvent: AnnouncementEvent | null = null;
   private colorIndex = 0;
   private chatHistory: ChatMessage[] = [];
+  private lastReactionAtByPlayer = new Map<string, number>();
+  private flappyScores = new Map<string, FlappyScoreEntry>();
 
   constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
     this.roomCode = roomCode;
@@ -131,6 +136,67 @@ export class HostGameEngine {
       this.chatHistory = this.chatHistory.slice(-80);
     }
     return msg;
+  }
+
+  public createReaction(
+    senderId: string,
+    emoji: string,
+    rawLabel?: string
+  ): FloatingReaction | null {
+    if (!ALLOWED_REACTION_EMOJIS.has(emoji)) return null;
+
+    const sender = this.players.find((p) => p.id === senderId && p.connected);
+    if (!sender) return null;
+
+    const now = Date.now();
+    const lastAt = this.lastReactionAtByPlayer.get(senderId) ?? 0;
+    if (now - lastAt < 350) return null;
+    this.lastReactionAtByPlayer.set(senderId, now);
+
+    const cleanLabel = rawLabel?.trim().slice(0, 16) || undefined;
+    const xPercent = 14 + getCryptoRandomInt(73);
+
+    return {
+      id: `rx_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      emoji,
+      label: cleanLabel,
+      senderId: sender.id,
+      senderPseudo: sender.pseudo,
+      xPercent,
+      timestamp: now,
+    };
+  }
+
+  public getFlappyLeaderboard(): FlappyScoreEntry[] {
+    return Array.from(this.flappyScores.values())
+      .sort((a, b) => {
+        if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
+        return a.updatedAt - b.updatedAt;
+      })
+      .slice(0, 8);
+  }
+
+  public recordFlappyScore(playerId: string, rawScore: number): FlappyScoreEntry[] | null {
+    if (!Number.isFinite(rawScore)) return null;
+    const score = Math.floor(Math.max(0, Math.min(999, rawScore)));
+    if (score <= 0) return null;
+
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return null;
+
+    const existing = this.flappyScores.get(playerId);
+    if (existing && score <= existing.bestScore) {
+      return null;
+    }
+
+    this.flappyScores.set(playerId, {
+      playerId: player.id,
+      pseudo: player.pseudo,
+      bestScore: score,
+      updatedAt: Date.now(),
+    });
+
+    return this.getFlappyLeaderboard();
   }
 
   public getConnectedClients(): Array<{ playerId: string; connectionId: string }> {
