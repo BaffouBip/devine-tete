@@ -79,6 +79,23 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+export interface FloatingReaction {
+  id: string;
+  emoji: string;
+  label?: string;
+  senderId: string;
+  senderPseudo: string;
+  xPercent: number;
+  timestamp: number;
+}
+
+export interface FlappyScoreEntry {
+  playerId: string;
+  pseudo: string;
+  bestScore: number;
+  updatedAt: number;
+}
+
 export type ClientToHostMessage =
   | {
       type: 'JOIN_REQUEST';
@@ -111,6 +128,17 @@ export type ClientToHostMessage =
       text: string;
     }
   | {
+      type: 'SEND_REACTION';
+      playerId: string;
+      emoji: string;
+      label?: string;
+    }
+  | {
+      type: 'UPDATE_FLAPPY_SCORE';
+      playerId: string;
+      score: number;
+    }
+  | {
       type: 'PING';
       sentAt: number;
     };
@@ -122,6 +150,7 @@ export type HostToClientMessage =
       pseudo: string;
       state: SanitizedGameState;
       chatHistory?: ChatMessage[];
+      flappyLeaderboard?: FlappyScoreEntry[];
     }
   | {
       type: 'JOIN_REJECTED';
@@ -144,6 +173,14 @@ export type HostToClientMessage =
   | {
       type: 'CHAT_BROADCAST';
       message: ChatMessage;
+    }
+  | {
+      type: 'REACTION_BROADCAST';
+      reaction: FloatingReaction;
+    }
+  | {
+      type: 'FLAPPY_LEADERBOARD_SYNC';
+      leaderboard: FlappyScoreEntry[];
     }
   | {
       type: 'PONG';
