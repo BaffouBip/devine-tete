@@ -8,6 +8,7 @@ import type {
   AnnouncementEvent,
   BlackjackActionKind,
   BlackjackState,
+  ChatAttachment,
   ChatMessage,
   ClientToHostMessage,
   FloatingReaction,
@@ -593,7 +594,11 @@ export function useGameManager() {
               }
 
               case 'CHAT_MESSAGE': {
-                const chatMsg = activeEngine.addChatMessage(message.playerId, message.text);
+                const chatMsg = activeEngine.addChatMessage(
+                  message.playerId,
+                  message.text,
+                  message.attachment
+                );
                 if (chatMsg) {
                   broadcastChatMessage(chatMsg);
                 }
@@ -1308,14 +1313,15 @@ export function useGameManager() {
   }, [broadcastStateToAll, scheduleAutoResultsIfAllResolved]);
 
   const sendChatMessage = useCallback(
-    (text: string) => {
+    (text: string, attachment?: ChatAttachment) => {
       const clean = text.trim();
-      if (!clean) return;
+      if (!clean && !attachment) return;
 
       if (roleRef.current === 'host' && hostEngineRef.current) {
         const msg = hostEngineRef.current.addChatMessage(
           hostEngineRef.current.getHostPlayerId(),
-          clean
+          clean,
+          attachment
         );
         if (msg) {
           broadcastChatMessage(msg);
@@ -1327,6 +1333,7 @@ export function useGameManager() {
         type: 'CHAT_MESSAGE',
         playerId: playerIdRef.current,
         text: clean,
+        ...(attachment ? { attachment } : {}),
       });
     },
     [broadcastChatMessage]
