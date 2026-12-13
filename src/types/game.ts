@@ -107,7 +107,7 @@ export interface FloatingReaction {
   timestamp: number;
 }
 
-export type MiniGameId = 'flappy' | 'aim' | 'dodge' | 'tetris';
+export type MiniGameId = 'flappy' | 'aim' | 'dodge' | 'tetris' | 'roulette';
 
 export interface MiniGameScoreEntry {
   playerId: string;
@@ -117,6 +117,35 @@ export interface MiniGameScoreEntry {
 }
 
 export type MiniGameLeaderboards = Record<MiniGameId, MiniGameScoreEntry[]>;
+
+export type RoulettePhase = 'BETTING' | 'SPINNING' | 'RESULT';
+
+export interface RouletteLiveBet {
+  playerId: string;
+  pseudo: string;
+  betKey: string;
+  amount: number;
+}
+
+export interface RoulettePlayerResult {
+  playerId: string;
+  pseudo: string;
+  totalBet: number;
+  totalWon: number;
+  netProfit: number;
+}
+
+export interface RouletteState {
+  roundId: number;
+  phase: RoulettePhase;
+  phaseEndsAt: number;
+  bettingDurationSec: number;
+  winningNumber: number | null;
+  bets: RouletteLiveBet[];
+  results: RoulettePlayerResult[];
+  announcement: string | null;
+  history: number[];
+}
 
 export type ClientToHostMessage =
   | {
@@ -168,6 +197,16 @@ export type ClientToHostMessage =
       score: number;
     }
   | {
+      type: 'ROULETTE_PLACE_BET';
+      playerId: string;
+      betKey: string;
+      amount: number;
+    }
+  | {
+      type: 'ROULETTE_CLEAR_BETS';
+      playerId: string;
+    }
+  | {
       type: 'PING';
       sentAt: number;
     };
@@ -180,6 +219,7 @@ export type HostToClientMessage =
       state: SanitizedGameState;
       chatHistory?: ChatMessage[];
       miniGameLeaderboards?: MiniGameLeaderboards;
+      rouletteState?: RouletteState;
     }
   | {
       type: 'JOIN_REJECTED';
@@ -211,6 +251,10 @@ export type HostToClientMessage =
       type: 'MINIGAME_LEADERBOARD_SYNC';
       gameId: MiniGameId;
       leaderboard: MiniGameScoreEntry[];
+    }
+  | {
+      type: 'ROULETTE_STATE_SYNC';
+      rouletteState: RouletteState;
     }
   | {
       type: 'PONG';
