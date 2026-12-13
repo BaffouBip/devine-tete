@@ -38,6 +38,16 @@ export interface PublicPlayerView {
   card: VisibleCard | null;
 }
 
+export type SubmissionStage = 'PROPOSING' | 'VOTING';
+
+export interface ProposalVoteCandidateView {
+  candidateId: string;
+  imageDataUrl: string;
+  label?: string;
+  voteCount: number;
+  isOwnProposal: boolean;
+}
+
 export interface SubmissionProgressView {
   targetPlayerId: string;
   targetPseudo: string;
@@ -46,6 +56,14 @@ export interface SubmissionProgressView {
   submittedCount: number;
   requiredCount: number;
   hasViewerSubmitted: boolean;
+  stage: SubmissionStage;
+  votingEndsAt: number | null;
+  votingDurationSec: number;
+  votedCount: number;
+  totalVoters: number;
+  viewerVotedCandidateId: string | null;
+  /** Toujours `null` pour le joueur ciblé afin de ne jamais fuiter les images. */
+  votingCandidates: ProposalVoteCandidateView[] | null;
 }
 
 export interface AnnouncementEvent {
@@ -112,6 +130,12 @@ export type ClientToHostMessage =
       targetPlayerId: string;
       imageDataUrl: string;
       label?: string;
+    }
+  | {
+      type: 'VOTE_PROPOSAL';
+      playerId: string;
+      targetPlayerId: string;
+      candidateId: string;
     }
   | {
       type: 'TOGGLE_FOUND_VOTE';
