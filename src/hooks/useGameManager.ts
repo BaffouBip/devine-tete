@@ -8,10 +8,12 @@ import type {
   AnnouncementEvent,
   ChatMessage,
   ClientToHostMessage,
-  FlappyScoreEntry,
   FloatingReaction,
   GamePhase,
   HostToClientMessage,
+  MiniGameId,
+  MiniGameLeaderboards,
+  MiniGameScoreEntry,
   SanitizedGameState,
 } from '../types/game';
 import { trackEvent } from '../utils/analytics';
@@ -32,11 +34,22 @@ export interface ProposalSubmitResult {
   error?: string;
 }
 
+function createEmptyLeaderboards(): MiniGameLeaderboards {
+  return {
+    flappy: [],
+    aim: [],
+    dodge: [],
+    tetris: [],
+  };
+}
+
 export function useGameManager() {
   const [gameState, setGameState] = useState<SanitizedGameState | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [floatingReactions, setFloatingReactions] = useState<FloatingReaction[]>([]);
-  const [flappyLeaderboard, setFlappyLeaderboard] = useState<FlappyScoreEntry[]>([]);
+  const [miniGameLeaderboards, setMiniGameLeaderboards] = useState<MiniGameLeaderboards>(
+    createEmptyLeaderboards
+  );
   const [isConnecting, setIsConnecting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [connectionStatusText, setConnectionStatusText] = useState('');
@@ -241,19 +254,26 @@ export function useGameManager() {
     [appendReaction]
   );
 
-  const broadcastFlappyLeaderboard = useCallback((leaderboard: FlappyScoreEntry[]) => {
-    setFlappyLeaderboard(leaderboard);
-    const engine = hostEngineRef.current;
-    const transport = transportRef.current;
-    if (!engine || !transport) return;
+  const broadcastMiniGameLeaderboard = useCallback(
+    (gameId: MiniGameId, leaderboard: MiniGameScoreEntry[]) => {
+      setMiniGameLeaderboards((prev) => ({
+        ...prev,
+        [gameId]: leaderboard,
+      }));
+      const engine = hostEngineRef.current;
+      const transport = transportRef.current;
+      if (!engine || !transport) return;
 
-    for (const client of engine.getConnectedClients()) {
-      transport.sendToClient(client.connectionId, {
-        type: 'FLAPPY_LEADERBOARD_SYNC',
-        leaderboard,
-      });
-    }
-  }, []);
+      for (const client of engine.getConnectedClients()) {
+        transport.sendToClient(client.connectionId, {
+          type: 'MINIGAME_LEADERBOARD_SYNC',
+          gameId,
+          leaderboard,
+        });
+      }
+    },
+    []
+  );
 
   const scheduleAutoResultsIfAllResolved = useCallback(() => {
     const engine = hostEngineRef.current;
@@ -331,7 +351,7 @@ export function useGameManager() {
       activeClientCredsRef.current = null;
       setChatMessages([]);
       setFloatingReactions([]);
-      setFlappyLeaderboard([]);
+      setMiniGameLeaderboards(createEmptyLeaderboards());
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -380,7 +400,7 @@ export function useGameManager() {
                   pseudo: res.pseudo,
                   state: activeEngine.buildSanitizedStateForPlayer(res.playerId),
                   chatHistory: activeEngine.getChatHistory(),
-                  flappyLeaderboard: activeEngine.getFlappyLeaderboard(),
+                  miniGameLeaderboards: activeEngine.getAllMiniGameLeaderboards(),
                 });
                 broadcastStateToAll();
                 break;
@@ -446,13 +466,14 @@ export function useGameManager() {
                 break;
               }
 
-              case 'UPDATE_FLAPPY_SCORE': {
-                const updatedBoard = activeEngine.recordFlappyScore(
+              case 'UPDATE_MINIGAME_SCORE': {
+                const updatedBoard = activeEngine.recordMiniGameScore(
                   message.playerId,
+                  message.gameId,
                   message.score
                 );
                 if (updatedBoard) {
-                  broadcastFlappyLeaderboard(updatedBoard);
+                  broadcastMiniGameLeaderboard(message.gameId, updatedBoard);
                 }
                 break;
               }
@@ -514,7 +535,7 @@ export function useGameManager() {
     },
     [
       broadcastChatMessage,
-      broadcastFlappyLeaderboard,
+      broadcastMiniGameLeaderboard,
       broadcastReaction,
       broadcastStateToAll,
       cleanupTransportOnly,
@@ -595,8 +616,13 @@ export function useGameManager() {
                       return merged.slice(-80);
                     });
                   }
-                  if (Array.isArray(message.flappyLeaderboard)) {
-                    setFlappyLeaderboard(message.flappyLeaderboard);
+                  if (message.miniGameLeaderboards) {
+                    setMiniGameLeaderboards({
+                      flappy: message.miniGameLeaderboards.flappy ?? [],
+                      aim: message.miniGameLeaderboards.aim ?? [],
+                      dodge: message.miniGameLeaderboards.dodge ?? [],
+                      tetris: message.miniGameLeaderboards.tetris ?? [],
+                    });
                   }
                   applyIncomingState(message.state);
                   finishHandshake({ ok: true });
@@ -624,8 +650,11 @@ export function useGameManager() {
                   break;
                 }
 
-                case 'FLAPPY_LEADERBOARD_SYNC': {
-                  setFlappyLeaderboard(message.leaderboard);
+                case 'MINIGAME_LEADERBOARD_SYNC': {
+                  setMiniGameLeaderboards((prev) => ({
+                    ...prev,
+                    [message.gameId]: message.leaderboard,
+                  }));
                   break;
                 }
 
@@ -652,7 +681,7 @@ export function useGameManager() {
                   setGameState(null);
                   setChatMessages([]);
                   setFloatingReactions([]);
-                  setFlappyLeaderboard([]);
+                  setMiniGameLeaderboards(createEmptyLeaderboards());
                   setHostClosedReason(message.reason);
                   break;
                 }
@@ -741,7 +770,7 @@ export function useGameManager() {
           setGameState(null);
           setChatMessages([]);
           setFloatingReactions([]);
-          setFlappyLeaderboard([]);
+          setMiniGameLeaderboards(createEmptyLeaderboards());
           setHostClosedReason(res.error ?? fallbackReason);
           return;
         }
@@ -770,7 +799,7 @@ export function useGameManager() {
         setGameState(null);
         setChatMessages([]);
         setFloatingReactions([]);
-        setFlappyLeaderboard([]);
+        setMiniGameLeaderboards(createEmptyLeaderboards());
         setHostClosedReason(fallbackReason);
       }
     },
@@ -800,7 +829,7 @@ export function useGameManager() {
       autoReconnectAbortRef.current = false;
       setChatMessages([]);
       setFloatingReactions([]);
-      setFlappyLeaderboard([]);
+      setMiniGameLeaderboards(createEmptyLeaderboards());
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -1028,27 +1057,29 @@ export function useGameManager() {
     [broadcastReaction]
   );
 
-  const reportFlappyScore = useCallback(
-    (score: number) => {
+  const reportMiniGameScore = useCallback(
+    (gameId: MiniGameId, score: number) => {
       if (!Number.isFinite(score) || score <= 0) return;
       if (roleRef.current === 'host' && hostEngineRef.current) {
-        const updated = hostEngineRef.current.recordFlappyScore(
+        const updated = hostEngineRef.current.recordMiniGameScore(
           hostEngineRef.current.getHostPlayerId(),
+          gameId,
           score
         );
         if (updated) {
-          broadcastFlappyLeaderboard(updated);
+          broadcastMiniGameLeaderboard(gameId, updated);
         }
         return;
       }
 
       transportRef.current?.sendToHost({
-        type: 'UPDATE_FLAPPY_SCORE',
+        type: 'UPDATE_MINIGAME_SCORE',
         playerId: playerIdRef.current,
+        gameId,
         score: Math.floor(score),
       });
     },
-    [broadcastFlappyLeaderboard]
+    [broadcastMiniGameLeaderboard]
   );
 
   const leaveRoom = useCallback(() => {
@@ -1084,7 +1115,7 @@ export function useGameManager() {
     setGameState(null);
     setChatMessages([]);
     setFloatingReactions([]);
-    setFlappyLeaderboard([]);
+    setMiniGameLeaderboards(createEmptyLeaderboards());
     setToastEvent(null);
     setErrorMessage(null);
 
@@ -1118,7 +1149,7 @@ export function useGameManager() {
     gameState,
     chatMessages,
     floatingReactions,
-    flappyLeaderboard,
+    miniGameLeaderboards,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -1138,7 +1169,7 @@ export function useGameManager() {
     surrenderCard,
     sendChatMessage,
     sendReaction,
-    reportFlappyScore,
+    reportMiniGameScore,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
