@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Info, Loader2, PartyPopper } from 'lucide-react';
+import { CheckCircle2, Coins, Info, Loader2, PartyPopper } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { AimTrainerDrawer } from './components/AimTrainerDrawer';
 import { AxoTetrisDrawer } from './components/AxoTetrisDrawer';
@@ -13,17 +13,25 @@ import { HomeScreen } from './components/HomeScreen';
 import { HostDisconnectedModal } from './components/HostDisconnectedModal';
 import { LobbyScreen } from './components/LobbyScreen';
 import { ResultsScreen } from './components/ResultsScreen';
+import { RouletteDrawer } from './components/RouletteDrawer';
 import { SubmissionScreen } from './components/SubmissionScreen';
+import { RouletteLoopController } from './game/rouletteLoop';
+import { calculateMiniGameEarnedPoints } from './game/rouletteRules';
 import { useGameManager } from './hooks/useGameManager';
 import { SiteVisitorBeacon } from './services/adminTelemetry';
-import type { MiniGameId } from './types/game';
+import type { MiniGameId, RouletteState } from './types/game';
+import { createBackgroundInterval } from './utils/backgroundTimer';
+import { soundEffects } from './utils/soundEffects';
 
 const MINIGAME_STORAGE_KEYS: Record<MiniGameId, string> = {
   flappy: 'devinetete_flappy_best',
   aim: 'devinetete_aim_best',
   dodge: 'devinetete_dodge_best',
   tetris: 'devinetete_tetris_best',
+  roulette: 'devinetete_roulette_best',
 };
+const MINIGAME_POINTS_STORAGE_KEY = 'devinetete_minigame_points';
+const CASINO_CHIPS_STORAGE_KEY = 'devinetete_casino_chips';
 
 function loadSingleBest(key: string): number {
   if (typeof window === 'undefined') return 0;
@@ -35,12 +43,25 @@ function loadSingleBest(key: string): number {
   }
 }
 
+function loadCasinoChips(): number {
+  if (typeof window === 'undefined') return 50;
+  try {
+    const raw = window.localStorage.getItem(CASINO_CHIPS_STORAGE_KEY);
+    if (raw === null) return 50;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 50;
+  } catch {
+    return 50;
+  }
+}
+
 function loadAllMiniGameBests(): Record<MiniGameId, number> {
   return {
     flappy: loadSingleBest(MINIGAME_STORAGE_KEYS.flappy),
     aim: loadSingleBest(MINIGAME_STORAGE_KEYS.aim),
     dodge: loadSingleBest(MINIGAME_STORAGE_KEYS.dodge),
     tetris: loadSingleBest(MINIGAME_STORAGE_KEYS.tetris),
+    roulette: loadSingleBest(MINIGAME_STORAGE_KEYS.roulette),
   };
 }
 
@@ -62,6 +83,7 @@ function GameView() {
     chatMessages,
     floatingReactions,
     miniGameLeaderboards,
+    rouletteState,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -69,6 +91,7 @@ function GameView() {
     toastEvent,
     hostClosedReason,
     isMuted,
+    isReactionsMuted,
     restorableSession,
     defaultPseudo,
     createRoom,
@@ -83,8 +106,11 @@ function GameView() {
     sendChatMessage,
     sendReaction,
     reportMiniGameScore,
+    placeRouletteBet,
+    clearRouletteBets,
     leaveRoom,
     toggleMute,
+    toggleReactionsMute,
     dismissRestorableSession,
     clearError,
     acknowledgeHostClosed,
@@ -94,6 +120,103 @@ function GameView() {
   const [miniGameBests, setMiniGameBests] = useState<Record<MiniGameId, number>>(() =>
     loadAllMiniGameBests()
   );
+  const [miniGamePoints, setMiniGamePoints] = useState<number>(() =>
+    loadSingleBest(MINIGAME_POINTS_STORAGE_KEY)
+  );
+  const [casinoChips, setCasinoChips] = useState<number>(() => loadCasinoChips());
+  const [rouletteToast, setRouletteToast] = useState<string | null>(null);
+
+  const soloRouletteRef = useRef<RouletteLoopController>(new RouletteLoopController());
+  const [soloRouletteState, setSoloRouletteState] = useState<RouletteState>(() =>
+    soloRouletteRef.current.getState()
+  );
+  const lastSettledRouletteKeyRef = useRef<string | null>(null);
+  const rouletteToastTimerRef = useRef<number | null>(null);
+
+  // Boucle locale hors salle pour que la roulette tourne en continu même sur l'accueil
+  useEffect(() => {
+    if (gameState) return;
+    setSoloRouletteState(soloRouletteRef.current.getState());
+    const stop = createBackgroundInterval(() => {
+      if (soloRouletteRef.current.tick()) {
+        setSoloRouletteState(soloRouletteRef.current.getState());
+      }
+    }, 250);
+    return stop;
+  }, [gameState]);
+
+  const activeRouletteState = gameState && rouletteState ? rouletteState : soloRouletteState;
+  const activeRouletteViewerId = gameState ? gameState.viewerId : 'solo_player';
+
+  const updateChips = (updater: (prev: number) => number) => {
+    setCasinoChips((prev) => {
+      const next = Math.max(0, Math.floor(updater(prev)));
+      try {
+        window.localStorage.setItem(CASINO_CHIPS_STORAGE_KEY, String(next));
+      } catch {
+        // Ignorer
+      }
+      return next;
+    });
+  };
+
+  const updatePoints = (updater: (prev: number) => number) => {
+    setMiniGamePoints((prev) => {
+      const next = Math.max(0, Math.floor(updater(prev)));
+      try {
+        window.localStorage.setItem(MINIGAME_POINTS_STORAGE_KEY, String(next));
+      } catch {
+        // Ignorer
+      }
+      return next;
+    });
+  };
+
+  // Règlement automatique des gains directs en jetons + petite annonce de fin de tour
+  useEffect(() => {
+    if (activeRouletteState.phase !== 'RESULT') return;
+    const settleKey = `${gameState?.roomCode ?? 'solo'}_${activeRouletteState.roundId}`;
+    if (lastSettledRouletteKeyRef.current === settleKey) return;
+    lastSettledRouletteKeyRef.current = settleKey;
+
+    const myResult = activeRouletteState.results.find(
+      (r) => r.playerId === activeRouletteViewerId
+    );
+    if (myResult && myResult.totalWon > 0) {
+      updateChips((prev) => prev + myResult.totalWon);
+      soundEffects.playRouletteWin();
+      if (gameState) {
+        reportMiniGameScore('roulette', myResult.totalWon);
+      }
+      setMiniGameBests((prev) => {
+        const nextBest = Math.max(prev.roulette, myResult.totalWon);
+        try {
+          window.localStorage.setItem(MINIGAME_STORAGE_KEYS.roulette, String(nextBest));
+        } catch {
+          // Ignorer
+        }
+        return { ...prev, roulette: nextBest };
+      });
+    }
+
+    if (activeRouletteState.results.length > 0 && activeRouletteState.announcement) {
+      setRouletteToast(activeRouletteState.announcement);
+      if (rouletteToastTimerRef.current !== null) {
+        window.clearTimeout(rouletteToastTimerRef.current);
+      }
+      rouletteToastTimerRef.current = window.setTimeout(() => {
+        setRouletteToast(null);
+      }, 4800);
+    }
+  }, [activeRouletteState, activeRouletteViewerId, gameState, reportMiniGameScore]);
+
+  useEffect(() => {
+    return () => {
+      if (rouletteToastTimerRef.current !== null) {
+        window.clearTimeout(rouletteToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleToggleMiniGame = (gameId: MiniGameId) => {
     setActiveMiniGame((prev) => (prev === gameId ? null : gameId));
@@ -118,8 +241,67 @@ function GameView() {
   };
 
   const handleMiniGameRunFinished = (gameId: MiniGameId, score: number) => {
-    if (gameState && score > 0) {
+    if (score <= 0) return;
+    if (gameState) {
       reportMiniGameScore(gameId, score);
+    }
+    const earnedPoints = calculateMiniGameEarnedPoints(gameId, score);
+    if (earnedPoints > 0) {
+      updatePoints((prev) => prev + earnedPoints);
+    }
+  };
+
+  const handleConvertPointsToChips = (amount?: number) => {
+    setMiniGamePoints((prevPts) => {
+      const toConvert =
+        amount && amount > 0 ? Math.min(prevPts, Math.floor(amount)) : prevPts;
+      if (toConvert <= 0) return prevPts;
+      updateChips((prevChips) => prevChips + toConvert);
+      soundEffects.playChipPlace();
+      const remaining = prevPts - toConvert;
+      try {
+        window.localStorage.setItem(MINIGAME_POINTS_STORAGE_KEY, String(remaining));
+      } catch {
+        // Ignorer
+      }
+      return remaining;
+    });
+  };
+
+  const handlePlaceRouletteBet = (betKey: string, amount: number) => {
+    if (casinoChips < amount) return;
+    if (activeRouletteState.phase !== 'BETTING') return;
+    if (activeRouletteState.phaseEndsAt - Date.now() < 250) return;
+
+    if (gameState) {
+      if (placeRouletteBet(betKey, amount)) {
+        updateChips((prev) => prev - amount);
+      }
+    } else {
+      const pseudo = defaultPseudo.trim() || 'Toi';
+      if (soloRouletteRef.current.placeBet('solo_player', pseudo, betKey, amount)) {
+        updateChips((prev) => prev - amount);
+        setSoloRouletteState(soloRouletteRef.current.getState());
+      }
+    }
+  };
+
+  const handleClearRouletteBets = () => {
+    if (activeRouletteState.phase !== 'BETTING') return;
+    const myBetSum = activeRouletteState.bets
+      .filter((b) => b.playerId === activeRouletteViewerId)
+      .reduce((acc, b) => acc + b.amount, 0);
+    if (myBetSum <= 0) return;
+
+    if (gameState) {
+      clearRouletteBets();
+      updateChips((prev) => prev + myBetSum);
+    } else {
+      const refunded = soloRouletteRef.current.clearPlayerBets('solo_player');
+      if (refunded > 0) {
+        updateChips((prev) => prev + refunded);
+        setSoloRouletteState(soloRouletteRef.current.getState());
+      }
     }
   };
 
@@ -147,11 +329,24 @@ function GameView() {
         roundNumber={gameState?.roundNumber}
         isMuted={isMuted}
         activeMiniGame={activeMiniGame}
-        miniGameBests={miniGameBests}
+        miniGameBests={{ ...miniGameBests, roulette: casinoChips }}
         onToggleMiniGame={handleToggleMiniGame}
         onToggleMute={toggleMute}
         onLeaveRoom={gameState ? leaveRoom : undefined}
       />
+
+      {/* Petite annonce flottante en fin de tour de Roulette si des joueurs ont misé */}
+      {rouletteToast && (
+        <div className="pointer-events-none fixed right-4 top-[4.5rem] z-40 max-w-sm">
+          <div
+            data-testid="roulette-announcement-toast"
+            className="flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-zinc-900/95 px-3.5 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-xl"
+          >
+            <Coins className="h-4 w-4 shrink-0 text-amber-300" />
+            <span>{rouletteToast}</span>
+          </div>
+        </div>
+      )}
 
       {/* Bannière discrète de reconnexion automatique après mise en veille */}
       {isReconnecting && gameState && (
@@ -254,6 +449,8 @@ function GameView() {
         <>
           <FloatingReactions
             reactions={floatingReactions}
+            isReactionsMuted={isReactionsMuted}
+            onToggleMuteReactions={toggleReactionsMute}
             onSendReaction={sendReaction}
           />
           <ChatDrawer
@@ -306,6 +503,20 @@ function GameView() {
         onRunFinished={(score) => handleMiniGameRunFinished('tetris', score)}
         roomLeaderboard={miniGameLeaderboards.tetris}
         viewerId={gameState?.viewerId}
+        inRoom={Boolean(gameState)}
+      />
+
+      <RouletteDrawer
+        isOpen={activeMiniGame === 'roulette'}
+        onClose={() => setActiveMiniGame(null)}
+        rouletteState={activeRouletteState}
+        viewerId={activeRouletteViewerId}
+        casinoChips={casinoChips}
+        miniGamePoints={miniGamePoints}
+        onConvertPoints={handleConvertPointsToChips}
+        onPlaceBet={handlePlaceRouletteBet}
+        onClearBets={handleClearRouletteBets}
+        roomLeaderboard={miniGameLeaderboards.roulette}
         inRoom={Boolean(gameState)}
       />
 
