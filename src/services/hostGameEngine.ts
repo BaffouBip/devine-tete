@@ -1,3 +1,4 @@
+import { RouletteLoopController } from '../game/rouletteLoop';
 import type {
   AdminPlayerSnapshot,
   AdminRoomSnapshot,
@@ -11,6 +12,7 @@ import type {
   PlayerRoundStatus,
   ProposalVoteCandidateView,
   PublicPlayerView,
+  RouletteState,
   SanitizedGameState,
   SecretAssignedCard,
   SubmissionProgressView,
@@ -32,7 +34,13 @@ const AVATAR_PALETTE = [
 const MAX_PLAYERS = 8;
 export const PROPOSAL_VOTING_DURATION_MS = 30_000;
 const ALLOWED_REACTION_EMOJIS = new Set(['🔥', '❄️', '😂', '💀', '🤯', '👏']);
-const VALID_MINI_GAMES = new Set<MiniGameId>(['flappy', 'aim', 'dodge', 'tetris']);
+const VALID_MINI_GAMES = new Set<MiniGameId>([
+  'flappy',
+  'aim',
+  'dodge',
+  'tetris',
+  'roulette',
+]);
 
 interface HostPlayerRecord {
   id: string;
@@ -117,7 +125,9 @@ export class HostGameEngine {
     aim: new Map(),
     dodge: new Map(),
     tetris: new Map(),
+    roulette: new Map(),
   };
+  private rouletteLoop = new RouletteLoopController();
 
   constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
     this.roomCode = roomCode;
@@ -220,7 +230,28 @@ export class HostGameEngine {
       aim: this.getMiniGameLeaderboard('aim'),
       dodge: this.getMiniGameLeaderboard('dodge'),
       tetris: this.getMiniGameLeaderboard('tetris'),
+      roulette: this.getMiniGameLeaderboard('roulette'),
     };
+  }
+
+  public getRouletteState(): RouletteState {
+    return this.rouletteLoop.getState();
+  }
+
+  public tickRoulette(now = Date.now()): boolean {
+    return this.rouletteLoop.tick(now);
+  }
+
+  public placeRouletteBet(playerId: string, betKey: string, amount: number): boolean {
+    const player = this.players.find((p) => p.id === playerId && p.connected);
+    if (!player) return false;
+    return this.rouletteLoop.placeBet(player.id, player.pseudo, betKey, amount);
+  }
+
+  public clearPlayerRouletteBets(playerId: string): number {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return 0;
+    return this.rouletteLoop.clearPlayerBets(player.id);
   }
 
   public recordMiniGameScore(
