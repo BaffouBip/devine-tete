@@ -14,11 +14,18 @@ import {
   type RouletteChipValue,
 } from '../game/rouletteRules';
 import { ROULETTE_CANVAS_SIZE, RouletteWheelRenderer } from '../game/rouletteWheelCanvas';
-import type { MiniGameScoreEntry, RouletteState } from '../types/game';
+import type {
+  BlackjackActionKind,
+  BlackjackState,
+  MiniGameScoreEntry,
+  RouletteState,
+} from '../types/game';
 import { soundEffects } from '../utils/soundEffects';
+import { BlackjackTablePanel } from './BlackjackTablePanel';
 
 interface CasinoRouletteSectionProps {
   rouletteState: RouletteState;
+  blackjackState: BlackjackState;
   viewerId: string;
   casinoChips: number;
   miniGamePoints: number;
@@ -27,6 +34,10 @@ interface CasinoRouletteSectionProps {
   onClearBets: () => void;
   onRebet?: () => void;
   canRebet?: boolean;
+  onPlaceBlackjackBet: (amount: number) => void;
+  onClearBlackjackBet: () => void;
+  onStartBlackjackNow: () => void;
+  onBlackjackAction: (action: BlackjackActionKind) => void;
   roomLeaderboard: MiniGameScoreEntry[];
   inRoom: boolean;
 }
@@ -116,6 +127,7 @@ function WinningDolly() {
 
 export function CasinoRouletteSection({
   rouletteState,
+  blackjackState,
   viewerId,
   casinoChips,
   miniGamePoints,
@@ -124,9 +136,14 @@ export function CasinoRouletteSection({
   onClearBets,
   onRebet,
   canRebet = false,
+  onPlaceBlackjackBet,
+  onClearBlackjackBet,
+  onStartBlackjackNow,
+  onBlackjackAction,
   roomLeaderboard,
   inRoom,
 }: CasinoRouletteSectionProps) {
+  const [activeTab, setActiveTab] = useState<'roulette' | 'blackjack'>('roulette');
   const [selectedChip, setSelectedChip] = useState<RouletteChipValue>(25);
   const [remainingMs, setRemainingMs] = useState<number>(0);
 
@@ -134,15 +151,22 @@ export function CasinoRouletteSection({
   const wheelRef = useRef<RouletteWheelRenderer | null>(null);
 
   useEffect(() => {
+    if (activeTab !== 'roulette') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const renderer = new RouletteWheelRenderer(canvas);
     wheelRef.current = renderer;
+    renderer.syncState(
+      rouletteState.roundId,
+      rouletteState.phase,
+      rouletteState.phaseEndsAt,
+      rouletteState.winningNumber
+    );
     return () => {
       renderer.destroy();
       wheelRef.current = null;
     };
-  }, []);
+  }, [activeTab]);
 
   useEffect(() => {
     wheelRef.current?.syncState(
@@ -197,6 +221,11 @@ export function CasinoRouletteSection({
     [rouletteState.bets]
   );
 
+  const blackjackTableBet = useMemo(
+    () => blackjackState.seats.reduce((sum, s) => sum + s.bet, 0),
+    [blackjackState.seats]
+  );
+
   const myTotalBet = useMemo(
     () =>
       rouletteState.bets
@@ -218,53 +247,103 @@ export function CasinoRouletteSection({
   return (
     <section
       data-testid="casino-roulette-section"
-      aria-label="Table de Roulette Casino en direct"
+      aria-label="Espace Casino en direct (Roulette et Blackjack)"
       className="mx-auto w-full max-w-7xl px-4 pb-20 pt-2 sm:px-6 lg:pr-16"
     >
-      <div className="overflow-hidden rounded-3xl border border-amber-500/30 bg-gradient-to-b from-[#0b1811] to-[#070b09] shadow-2xl">
+      {/* Onglets en haut à gauche fidèles au croquis : Roulette | Blackjack */}
+      <div className="flex items-end gap-1.5 pl-4">
+        <button
+          type="button"
+          data-testid="casino-tab-roulette"
+          onClick={() => setActiveTab('roulette')}
+          className={`rounded-t-2xl border border-b-0 px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider transition ${
+            activeTab === 'roulette'
+              ? 'border-amber-500/40 bg-[#0b1811] text-amber-200 shadow-[0_-2px_10px_rgba(245,158,11,0.12)]'
+              : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          🎡 Roulette
+        </button>
+        <button
+          type="button"
+          data-testid="casino-tab-blackjack"
+          onClick={() => setActiveTab('blackjack')}
+          className={`inline-flex items-center gap-1.5 rounded-t-2xl border border-b-0 px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider transition ${
+            activeTab === 'blackjack'
+              ? 'border-amber-500/40 bg-[#0b1811] text-amber-200 shadow-[0_-2px_10px_rgba(245,158,11,0.12)]'
+              : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+          }`}
+        >
+          <span>🃏 Blackjack</span>
+          {blackjackState.seats.some((s) => s.bet > 0) && (
+            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          )}
+        </button>
+      </div>
+
+      <div className="overflow-hidden rounded-3xl rounded-tl-xl border border-amber-500/30 bg-gradient-to-b from-[#0b1811] to-[#070b09] shadow-2xl">
         {/* Bandeau supérieur : titre, chrono, historique, mise totale, jetons & convertisseur */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/20 bg-zinc-950/70 px-4 py-3 sm:px-5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
-              <h2 className="text-xs font-extrabold uppercase tracking-widest text-amber-200 sm:text-sm">
-                Casino Roulette
-              </h2>
-              <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-400">
-                Tour #{rouletteState.roundId}
-              </span>
-            </div>
-
-            <span
-              data-testid="roulette-countdown"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-bold ${
-                rouletteState.phase === 'BETTING'
-                  ? remainingSec <= 5
-                    ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 animate-pulse'
-                    : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
-                  : rouletteState.phase === 'SPINNING'
-                    ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                    : 'border-zinc-700 bg-zinc-900 text-zinc-100'
-              }`}
-            >
-              <Clock className="h-3.5 w-3.5" />
-              <span>
-                {rouletteState.phase === 'BETTING'
-                  ? `${remainingSec}s pour miser`
-                  : rouletteState.phase === 'SPINNING'
-                    ? 'La roue tourne...'
-                    : `Résultats (${remainingSec}s)`}
-              </span>
-            </span>
-
-            {rouletteState.history.length > 0 && (
-              <div className="hidden items-center gap-1 xl:flex">
-                {rouletteState.history.slice(0, 8).map((num, idx) => (
-                  <PocketPill key={`${idx}_${num}`} num={num} />
-                ))}
+          {activeTab === 'roulette' ? (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                <h2 className="text-xs font-extrabold uppercase tracking-widest text-amber-200 sm:text-sm">
+                  Casino Roulette
+                </h2>
+                <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-400">
+                  Tour #{rouletteState.roundId}
+                </span>
               </div>
-            )}
-          </div>
+
+              <span
+                data-testid="roulette-countdown"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-bold ${
+                  rouletteState.phase === 'BETTING'
+                    ? remainingSec <= 5
+                      ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 animate-pulse'
+                      : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                    : rouletteState.phase === 'SPINNING'
+                      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-100'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                <span>
+                  {rouletteState.phase === 'BETTING'
+                    ? `${remainingSec}s pour miser`
+                    : rouletteState.phase === 'SPINNING'
+                      ? 'La roue tourne...'
+                      : `Résultats (${remainingSec}s)`}
+                </span>
+              </span>
+
+              {rouletteState.history.length > 0 && (
+                <div className="hidden items-center gap-1 xl:flex">
+                  {rouletteState.history.slice(0, 8).map((num, idx) => (
+                    <PocketPill key={`${idx}_${num}`} num={num} />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                <h2 className="text-xs font-extrabold uppercase tracking-widest text-amber-200 sm:text-sm">
+                  Casino Blackjack
+                </h2>
+                <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-400">
+                  Main #{blackjackState.roundId}
+                </span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  {blackjackState.seats.length} place
+                  {blackjackState.seats.length > 1 ? 's' : ''} active
+                  {blackjackState.seats.length > 1 ? 's' : ''}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Soldes & conversion points mini-jeux -> jetons */}
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -273,7 +352,7 @@ export function CasinoRouletteSection({
                 Mise table
               </div>
               <div className="font-mono text-xs font-extrabold text-amber-300">
-                {totalTableBet} jetons
+                {activeTab === 'roulette' ? totalTableBet : blackjackTableBet} jetons
               </div>
             </div>
 
@@ -317,8 +396,20 @@ export function CasinoRouletteSection({
           </div>
         </div>
 
-        {/* Corps principal fidèle au croquis : Roue à gauche + Grand Tapis Vert Robrun à droite */}
-        <div className="flex flex-col items-center gap-5 p-4 sm:p-5 lg:flex-row lg:items-center">
+        {activeTab === 'blackjack' ? (
+          <BlackjackTablePanel
+            blackjackState={blackjackState}
+            viewerId={viewerId}
+            casinoChips={casinoChips}
+            onPlaceBet={onPlaceBlackjackBet}
+            onClearBet={onClearBlackjackBet}
+            onStartNow={onStartBlackjackNow}
+            onAction={onBlackjackAction}
+          />
+        ) : (
+          <>
+            {/* Corps principal fidèle au croquis : Roue à gauche + Grand Tapis Vert Robrun à droite */}
+            <div className="flex flex-col items-center gap-5 p-4 sm:p-5 lg:flex-row lg:items-center">
           {/* Roue Européenne à gauche */}
           <div className="flex shrink-0 flex-col items-center justify-center rounded-2xl border border-amber-500/25 bg-[#09140e] p-3 shadow-inner">
             <canvas
@@ -635,6 +726,8 @@ export function CasinoRouletteSection({
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
     </section>
   );

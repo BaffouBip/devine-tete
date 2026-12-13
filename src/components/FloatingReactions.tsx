@@ -165,8 +165,8 @@ export function FloatingReactions({
         })}
       </div>
 
-      {/* Barre de réactions verticale sur le bord droit (laisse tout le bas pour le casino) */}
-      <div className="fixed right-2.5 top-1/2 z-30 -translate-y-1/2 sm:right-3">
+      {/* Barre de réactions verticale sur le bord droit (sous le Sondage, au-dessus de Mes notes) */}
+      <div className="fixed bottom-20 right-2.5 z-30 sm:right-3">
         <div
           data-testid="reaction-bar"
           role="toolbar"
