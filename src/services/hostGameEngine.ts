@@ -9,10 +9,12 @@ import type {
   MiniGameLeaderboards,
   MiniGameScoreEntry,
   PlayerRoundStatus,
+  ProposalVoteCandidateView,
   PublicPlayerView,
   SanitizedGameState,
   SecretAssignedCard,
   SubmissionProgressView,
+  SubmissionStage,
   VisibleCard,
 } from '../types/game';
 
@@ -28,6 +30,7 @@ const AVATAR_PALETTE = [
 ];
 
 const MAX_PLAYERS = 8;
+export const PROPOSAL_VOTING_DURATION_MS = 30_000;
 const ALLOWED_REACTION_EMOJIS = new Set(['🔥', '❄️', '😂', '💀', '🤯', '👏']);
 const VALID_MINI_GAMES = new Set<MiniGameId>(['flappy', 'aim', 'dodge', 'tetris']);
 
@@ -50,6 +53,11 @@ interface PendingProposal {
   label?: string;
 }
 
+interface VotingCandidateRecord {
+  candidateId: string;
+  proposal: PendingProposal;
+}
+
 export function formatOrdinalFr(rank: number): string {
   return rank === 1 ? '1er' : `${rank}ème`;
 }
@@ -57,11 +65,27 @@ export function formatOrdinalFr(rank: number): string {
 function getCryptoRandomInt(maxExclusive: number): number {
   if (maxExclusive <= 1) return 0;
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    // Échantillonnage par rejet sur 32 bits pour un tirage strictement uniforme sans biais modulo
+    const range = 0x100000000;
+    const limit = range - (range % maxExclusive);
     const arr = new Uint32Array(1);
-    crypto.getRandomValues(arr);
-    return arr[0] % maxExclusive;
+    let value = 0;
+    do {
+      crypto.getRandomValues(arr);
+      value = arr[0];
+    } while (value >= limit);
+    return value % maxExclusive;
   }
   return Math.floor(Math.random() * maxExclusive);
+}
+
+function shuffleCrypto<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = getCryptoRandomInt(i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 /**
@@ -77,7 +101,11 @@ export class HostGameEngine {
   private players: HostPlayerRecord[] = [];
   private assignmentOrder: string[] = [];
   private currentTargetIndex = 0;
+  private submissionStage: SubmissionStage = 'PROPOSING';
   private proposalsPool = new Map<string, PendingProposal>();
+  private votingCandidates: VotingCandidateRecord[] = [];
+  private proposalVotes = new Map<string, string>();
+  private votingEndsAt: number | null = null;
   private secretAssignments = new Map<string, SecretAssignedCard>();
   private rankCounter = 0;
   private lastEvent: AnnouncementEvent | null = null;
@@ -349,6 +377,10 @@ export class HostGameEngine {
       return { accepted: false, reason: "La phase d'attribution n'est plus active." };
     }
 
+    if (this.submissionStage !== 'PROPOSING') {
+      return { accepted: false, reason: 'Le vote sur les propositions est déjà en cours.' };
+    }
+
     const currentTargetId = this.getCurrentTargetId();
     if (!currentTargetId || targetPlayerId !== currentTargetId) {
       return { accepted: false, reason: 'Le tour de ce joueur est déjà terminé.' };
@@ -383,8 +415,124 @@ export class HostGameEngine {
       label: cleanLabel,
     });
 
-    const completedTarget = this.maybeDrawForCurrentTarget();
+    const completedTarget = this.maybeStartVoteOrAssignForCurrentTarget();
     return { accepted: true, completedTarget };
+  }
+
+  public getVotingEndsAt(): number | null {
+    if (this.phase !== 'SUBMISSION' || this.submissionStage !== 'VOTING') {
+      return null;
+    }
+    return this.votingEndsAt;
+  }
+
+  public hasAllVotersVoted(): boolean {
+    if (this.phase !== 'SUBMISSION' || this.submissionStage !== 'VOTING') {
+      return false;
+    }
+    const targetId = this.getCurrentTargetId();
+    if (!targetId) return false;
+    const voters = this.players.filter((p) => p.connected && p.id !== targetId);
+    return voters.length > 0 && voters.every((v) => this.proposalVotes.has(v.id));
+  }
+
+  public voteProposal(
+    voterId: string,
+    targetPlayerId: string,
+    candidateId: string
+  ): { changed: boolean; allVoted: boolean } {
+    if (this.phase !== 'SUBMISSION' || this.submissionStage !== 'VOTING') {
+      return { changed: false, allVoted: false };
+    }
+
+    const currentTargetId = this.getCurrentTargetId();
+    if (!currentTargetId || currentTargetId !== targetPlayerId || voterId === currentTargetId) {
+      return { changed: false, allVoted: false };
+    }
+
+    const voter = this.players.find((p) => p.id === voterId && p.connected);
+    if (!voter) {
+      return { changed: false, allVoted: false };
+    }
+
+    const candidateExists = this.votingCandidates.some((c) => c.candidateId === candidateId);
+    if (!candidateExists) {
+      return { changed: false, allVoted: false };
+    }
+
+    const prevVote = this.proposalVotes.get(voterId);
+    if (prevVote === candidateId) {
+      return { changed: false, allVoted: this.hasAllVotersVoted() };
+    }
+
+    this.proposalVotes.set(voterId, candidateId);
+    return { changed: true, allVoted: this.hasAllVotersVoted() };
+  }
+
+  public finalizeProposalVote(force = false): boolean {
+    if (this.phase !== 'SUBMISSION' || this.submissionStage !== 'VOTING') {
+      return false;
+    }
+    if (!force && (this.votingEndsAt === null || Date.now() < this.votingEndsAt)) {
+      return false;
+    }
+
+    const targetId = this.getCurrentTargetId();
+    if (!targetId || this.votingCandidates.length === 0) {
+      this.resetSubmissionVotingState();
+      this.proposalsPool.clear();
+      this.advanceToNextTargetOrPlaying();
+      return true;
+    }
+
+    const targetPlayer = this.players.find((p) => p.id === targetId);
+    const counts = this.computeVoteCounts(targetId);
+    let maxVotes = 0;
+    for (const c of this.votingCandidates) {
+      const count = counts.get(c.candidateId) ?? 0;
+      if (count > maxVotes) {
+        maxVotes = count;
+      }
+    }
+
+    // S'il n'y a aucun vote ou plusieurs images à égalité en tête, tirage au sort 100 % aléatoire
+    const contenders =
+      maxVotes === 0
+        ? this.votingCandidates
+        : this.votingCandidates.filter((c) => (counts.get(c.candidateId) ?? 0) === maxVotes);
+
+    const winner =
+      contenders.length === 1
+        ? contenders[0]
+        : contenders[getCryptoRandomInt(contenders.length)];
+
+    this.secretAssignments.set(targetId, {
+      imageDataUrl: winner.proposal.imageDataUrl,
+      label: winner.proposal.label,
+      proposedByPlayerId: winner.proposal.proposerId,
+      proposedByPseudo: winner.proposal.proposerPseudo,
+    });
+
+    if (targetPlayer) {
+      if (maxVotes > 0 && contenders.length === 1) {
+        this.emitEvent(
+          'INFO',
+          `Carte de ${targetPlayer.pseudo} élue au vote (${maxVotes} voix) !`
+        );
+      } else {
+        this.emitEvent(
+          'INFO',
+          maxVotes === 0
+            ? `Aucun vote pour ${targetPlayer.pseudo} — tirage au sort aléatoire effectué !`
+            : `Égalité pour ${targetPlayer.pseudo} — tirage au sort aléatoire effectué !`
+        );
+      }
+    }
+
+    this.resetSubmissionVotingState();
+    this.proposalsPool.clear();
+    this.advanceToNextTargetOrPlaying();
+    return true;
   }
 
   public toggleFoundVote(voterId: string, targetPlayerId: string): boolean {
@@ -542,7 +690,9 @@ export class HostGameEngine {
       players: adminPlayers,
       submissionTargetPseudo: sub?.targetPseudo,
       submissionProgress: sub
-        ? `Joueur ${sub.currentTargetNumber}/${sub.totalTargets} (${sub.submittedCount}/${sub.requiredCount} propositions)`
+        ? sub.stage === 'VOTING'
+          ? `Joueur ${sub.currentTargetNumber}/${sub.totalTargets} (Vote ${sub.votedCount}/${sub.totalVoters})`
+          : `Joueur ${sub.currentTargetNumber}/${sub.totalTargets} (${sub.submittedCount}/${sub.requiredCount} propositions)`
         : undefined,
     };
   }
@@ -558,6 +708,7 @@ export class HostGameEngine {
     this.assignmentOrder = this.players.filter((p) => p.connected).map((p) => p.id);
     this.currentTargetIndex = 0;
     this.proposalsPool.clear();
+    this.resetSubmissionVotingState();
     this.secretAssignments.clear();
     this.rankCounter = 0;
     this.phase = 'SUBMISSION';
@@ -590,6 +741,32 @@ export class HostGameEngine {
     const proposers = this.players.filter((p) => p.connected && p.id !== targetId);
     const submittedCount = proposers.filter((p) => this.proposalsPool.has(p.id)).length;
 
+    const isVoting = this.submissionStage === 'VOTING';
+    const isTarget = viewerId === targetId;
+    const voteCounts = isVoting ? this.computeVoteCounts(targetId) : new Map<string, number>();
+
+    let votedCount = 0;
+    if (isVoting) {
+      for (const p of proposers) {
+        const vote = this.proposalVotes.get(p.id);
+        if (vote && this.votingCandidates.some((c) => c.candidateId === vote)) {
+          votedCount += 1;
+        }
+      }
+    }
+
+    // Zéro fuite : le joueur ciblé ne reçoit JAMAIS les images candidates pendant le vote
+    let votingCandidates: ProposalVoteCandidateView[] | null = null;
+    if (isVoting && !isTarget) {
+      votingCandidates = this.votingCandidates.map((c) => ({
+        candidateId: c.candidateId,
+        imageDataUrl: c.proposal.imageDataUrl,
+        label: c.proposal.label,
+        voteCount: voteCounts.get(c.candidateId) ?? 0,
+        isOwnProposal: c.proposal.proposerId === viewerId,
+      }));
+    }
+
     return {
       targetPlayerId: targetId,
       targetPseudo: targetPlayer.pseudo,
@@ -598,10 +775,20 @@ export class HostGameEngine {
       submittedCount,
       requiredCount: proposers.length,
       hasViewerSubmitted: viewerId !== targetId && this.proposalsPool.has(viewerId),
+      stage: this.submissionStage,
+      votingEndsAt: isVoting ? this.votingEndsAt : null,
+      votingDurationSec: Math.round(PROPOSAL_VOTING_DURATION_MS / 1000),
+      votedCount,
+      totalVoters: proposers.length,
+      viewerVotedCandidateId:
+        isVoting && !isTarget ? (this.proposalVotes.get(viewerId) ?? null) : null,
+      votingCandidates,
     };
   }
 
-  private maybeDrawForCurrentTarget(): boolean {
+  private maybeStartVoteOrAssignForCurrentTarget(): boolean {
+    if (this.submissionStage !== 'PROPOSING') return false;
+
     const targetId = this.getCurrentTargetId();
     if (!targetId) return false;
 
@@ -612,19 +799,59 @@ export class HostGameEngine {
     if (!allSubmitted) return false;
 
     const pool = proposers.map((p) => this.proposalsPool.get(p.id)!);
-    const chosen = pool[getCryptoRandomInt(pool.length)];
 
-    this.secretAssignments.set(targetId, {
-      imageDataUrl: chosen.imageDataUrl,
-      label: chosen.label,
-      proposedByPlayerId: chosen.proposerId,
-      proposedByPseudo: chosen.proposerPseudo,
-    });
+    // À 2 joueurs (1 seule proposition), attribution directe sans étape de vote inutile
+    if (pool.length === 1) {
+      const chosen = pool[0];
+      this.secretAssignments.set(targetId, {
+        imageDataUrl: chosen.imageDataUrl,
+        label: chosen.label,
+        proposedByPlayerId: chosen.proposerId,
+        proposedByPseudo: chosen.proposerPseudo,
+      });
+      this.proposalsPool.clear();
+      this.advanceToNextTargetOrPlaying();
+      return true;
+    }
 
-    // Efface immédiatement toutes les propositions non retenues
-    this.proposalsPool.clear();
-    this.advanceToNextTargetOrPlaying();
+    // À 3+ joueurs (2+ propositions) : mélange cryptographique puis vote de 30 secondes
+    const shuffled = shuffleCrypto(pool);
+    const now = Date.now();
+    this.votingCandidates = shuffled.map((proposal, idx) => ({
+      candidateId: `cand_${now}_${idx}_${getCryptoRandomInt(100000)}`,
+      proposal,
+    }));
+    this.proposalVotes.clear();
+    this.submissionStage = 'VOTING';
+    this.votingEndsAt = now + PROPOSAL_VOTING_DURATION_MS;
+
+    const targetPseudo = this.players.find((p) => p.id === targetId)?.pseudo ?? 'le joueur';
+    this.emitEvent(
+      'INFO',
+      `Propositions prêtes pour ${targetPseudo} — vote ouvert pendant 30 s !`
+    );
     return true;
+  }
+
+  private computeVoteCounts(targetId: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    const validVoterIds = new Set(
+      this.players.filter((p) => p.connected && p.id !== targetId).map((p) => p.id)
+    );
+    const validCandidateIds = new Set(this.votingCandidates.map((c) => c.candidateId));
+
+    for (const [voterId, candidateId] of this.proposalVotes.entries()) {
+      if (!validVoterIds.has(voterId) || !validCandidateIds.has(candidateId)) continue;
+      counts.set(candidateId, (counts.get(candidateId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  private resetSubmissionVotingState(): void {
+    this.submissionStage = 'PROPOSING';
+    this.votingCandidates = [];
+    this.proposalVotes.clear();
+    this.votingEndsAt = null;
   }
 
   private advanceToNextTargetOrPlaying(): void {
@@ -684,6 +911,7 @@ export class HostGameEngine {
       if (connected.length < 2) {
         this.phase = 'LOBBY';
         this.proposalsPool.clear();
+        this.resetSubmissionVotingState();
         this.secretAssignments.clear();
         this.emitEvent(
           'INFO',
@@ -698,9 +926,20 @@ export class HostGameEngine {
 
       if (!targetStillConnected) {
         this.proposalsPool.clear();
+        this.resetSubmissionVotingState();
         this.advanceToNextTargetOrPlaying();
+      } else if (this.submissionStage === 'PROPOSING') {
+        this.maybeStartVoteOrAssignForCurrentTarget();
       } else {
-        this.maybeDrawForCurrentTarget();
+        // Nettoie le vote d'un joueur déconnecté et finalise si les votes restants sont tous là
+        for (const voterId of Array.from(this.proposalVotes.keys())) {
+          if (!connected.some((p) => p.id === voterId && p.id !== currentTargetId)) {
+            this.proposalVotes.delete(voterId);
+          }
+        }
+        if (this.hasAllVotersVoted()) {
+          this.finalizeProposalVote(true);
+        }
       }
       return;
     }
