@@ -77,6 +77,7 @@ function GameView() {
     startNewRound,
     endRoundToResults,
     submitProposal,
+    voteProposal,
     toggleFoundVote,
     surrenderCard,
     sendChatMessage,
@@ -218,6 +219,7 @@ function GameView() {
             viewerId={gameState.viewerId}
             submission={gameState.submission}
             onSubmitProposal={submitProposal}
+            onVoteProposal={voteProposal}
           />
         )}
 
