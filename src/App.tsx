@@ -13,7 +13,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { HostDisconnectedModal } from './components/HostDisconnectedModal';
 import { LobbyScreen } from './components/LobbyScreen';
 import { ResultsScreen } from './components/ResultsScreen';
-import { RouletteDrawer } from './components/RouletteDrawer';
+import { CasinoRouletteSection } from './components/CasinoRouletteSection';
 import { SubmissionScreen } from './components/SubmissionScreen';
 import { RouletteLoopController } from './game/rouletteLoop';
 import { calculateMiniGameEarnedPoints } from './game/rouletteRules';
@@ -132,6 +132,8 @@ function GameView() {
   );
   const lastSettledRouletteKeyRef = useRef<string | null>(null);
   const rouletteToastTimerRef = useRef<number | null>(null);
+  const lastRoundBetsRef = useRef<Array<{ betKey: string; amount: number }>>([]);
+  const [canRebet, setCanRebet] = useState(false);
 
   // Boucle locale hors salle pour que la roulette tourne en continu même sur l'accueil
   useEffect(() => {
@@ -182,6 +184,14 @@ function GameView() {
     const myResult = activeRouletteState.results.find(
       (r) => r.playerId === activeRouletteViewerId
     );
+    const myBetsInThisRound = activeRouletteState.bets
+      .filter((b) => b.playerId === activeRouletteViewerId)
+      .map((b) => ({ betKey: b.betKey, amount: b.amount }));
+    if (myBetsInThisRound.length > 0) {
+      lastRoundBetsRef.current = myBetsInThisRound;
+      setCanRebet(true);
+    }
+
     if (myResult && myResult.totalWon > 0) {
       updateChips((prev) => prev + myResult.totalWon);
       soundEffects.playRouletteWin();
@@ -305,6 +315,34 @@ function GameView() {
     }
   };
 
+  const handleRebet = () => {
+    if (activeRouletteState.phase !== 'BETTING') return;
+    if (activeRouletteState.phaseEndsAt - Date.now() < 250) return;
+    const saved = lastRoundBetsRef.current;
+    if (saved.length === 0) return;
+
+    const needed = saved.reduce((acc, b) => acc + b.amount, 0);
+    if (casinoChips < needed) return;
+
+    for (const item of saved) {
+      if (gameState) {
+        if (placeRouletteBet(item.betKey, item.amount)) {
+          updateChips((prev) => prev - item.amount);
+        }
+      } else {
+        const pseudo = defaultPseudo.trim() || 'Toi';
+        if (soloRouletteRef.current.placeBet('solo_player', pseudo, item.betKey, item.amount)) {
+          updateChips((prev) => prev - item.amount);
+        }
+      }
+    }
+    if (!gameState) {
+      setSoloRouletteState(soloRouletteRef.current.getState());
+    }
+    soundEffects.playChipPlace();
+    setCanRebet(false);
+  };
+
   const visitorBeaconRef = useRef<SiteVisitorBeacon | null>(null);
 
   useEffect(() => {
@@ -384,7 +422,7 @@ function GameView() {
         </div>
       )}
 
-      <main className={`flex flex-1 flex-col ${gameState ? 'pb-24' : ''}`}>
+      <main className={`flex flex-1 flex-col ${gameState ? 'lg:pr-14' : ''}`}>
         {!gameState && (
           <HomeScreen
             defaultPseudo={defaultPseudo}
@@ -442,6 +480,21 @@ function GameView() {
             onStartNewRound={startNewRound}
           />
         )}
+
+        {/* Table de Casino Roulette toujours visible en dessous du jeu */}
+        <CasinoRouletteSection
+          rouletteState={activeRouletteState}
+          viewerId={activeRouletteViewerId}
+          casinoChips={casinoChips}
+          miniGamePoints={miniGamePoints}
+          onConvertPoints={handleConvertPointsToChips}
+          onPlaceBet={handlePlaceRouletteBet}
+          onClearBets={handleClearRouletteBets}
+          onRebet={handleRebet}
+          canRebet={canRebet}
+          roomLeaderboard={miniGameLeaderboards.roulette}
+          inRoom={Boolean(gameState)}
+        />
       </main>
 
       {/* Chat live et réactions flottantes disponibles dès qu'on est dans une salle */}
@@ -503,20 +556,6 @@ function GameView() {
         onRunFinished={(score) => handleMiniGameRunFinished('tetris', score)}
         roomLeaderboard={miniGameLeaderboards.tetris}
         viewerId={gameState?.viewerId}
-        inRoom={Boolean(gameState)}
-      />
-
-      <RouletteDrawer
-        isOpen={activeMiniGame === 'roulette'}
-        onClose={() => setActiveMiniGame(null)}
-        rouletteState={activeRouletteState}
-        viewerId={activeRouletteViewerId}
-        casinoChips={casinoChips}
-        miniGamePoints={miniGamePoints}
-        onConvertPoints={handleConvertPointsToChips}
-        onPlaceBet={handlePlaceRouletteBet}
-        onClearBets={handleClearRouletteBets}
-        roomLeaderboard={miniGameLeaderboards.roulette}
         inRoom={Boolean(gameState)}
       />
 
