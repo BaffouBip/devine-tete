@@ -3,9 +3,11 @@ import type {
   AdminRoomSnapshot,
   AnnouncementEvent,
   ChatMessage,
-  FlappyScoreEntry,
   FloatingReaction,
   GamePhase,
+  MiniGameId,
+  MiniGameLeaderboards,
+  MiniGameScoreEntry,
   PlayerRoundStatus,
   PublicPlayerView,
   SanitizedGameState,
@@ -27,6 +29,7 @@ const AVATAR_PALETTE = [
 
 const MAX_PLAYERS = 8;
 const ALLOWED_REACTION_EMOJIS = new Set(['🔥', '❄️', '😂', '💀', '🤯', '👏']);
+const VALID_MINI_GAMES = new Set<MiniGameId>(['flappy', 'aim', 'dodge', 'tetris']);
 
 interface HostPlayerRecord {
   id: string;
@@ -81,7 +84,12 @@ export class HostGameEngine {
   private colorIndex = 0;
   private chatHistory: ChatMessage[] = [];
   private lastReactionAtByPlayer = new Map<string, number>();
-  private flappyScores = new Map<string, FlappyScoreEntry>();
+  private miniGameScores: Record<MiniGameId, Map<string, MiniGameScoreEntry>> = {
+    flappy: new Map(),
+    aim: new Map(),
+    dodge: new Map(),
+    tetris: new Map(),
+  };
 
   constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
     this.roomCode = roomCode;
@@ -167,8 +175,10 @@ export class HostGameEngine {
     };
   }
 
-  public getFlappyLeaderboard(): FlappyScoreEntry[] {
-    return Array.from(this.flappyScores.values())
+  public getMiniGameLeaderboard(gameId: MiniGameId): MiniGameScoreEntry[] {
+    const bucket = this.miniGameScores[gameId];
+    if (!bucket) return [];
+    return Array.from(bucket.values())
       .sort((a, b) => {
         if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
         return a.updatedAt - b.updatedAt;
@@ -176,27 +186,42 @@ export class HostGameEngine {
       .slice(0, 8);
   }
 
-  public recordFlappyScore(playerId: string, rawScore: number): FlappyScoreEntry[] | null {
+  public getAllMiniGameLeaderboards(): MiniGameLeaderboards {
+    return {
+      flappy: this.getMiniGameLeaderboard('flappy'),
+      aim: this.getMiniGameLeaderboard('aim'),
+      dodge: this.getMiniGameLeaderboard('dodge'),
+      tetris: this.getMiniGameLeaderboard('tetris'),
+    };
+  }
+
+  public recordMiniGameScore(
+    playerId: string,
+    gameId: MiniGameId,
+    rawScore: number
+  ): MiniGameScoreEntry[] | null {
+    if (!VALID_MINI_GAMES.has(gameId)) return null;
     if (!Number.isFinite(rawScore)) return null;
-    const score = Math.floor(Math.max(0, Math.min(999, rawScore)));
+    const score = Math.floor(Math.max(0, Math.min(999999, rawScore)));
     if (score <= 0) return null;
 
     const player = this.players.find((p) => p.id === playerId);
     if (!player) return null;
 
-    const existing = this.flappyScores.get(playerId);
+    const bucket = this.miniGameScores[gameId];
+    const existing = bucket.get(playerId);
     if (existing && score <= existing.bestScore) {
       return null;
     }
 
-    this.flappyScores.set(playerId, {
+    bucket.set(playerId, {
       playerId: player.id,
       pseudo: player.pseudo,
       bestScore: score,
       updatedAt: Date.now(),
     });
 
-    return this.getFlappyLeaderboard();
+    return this.getMiniGameLeaderboard(gameId);
   }
 
   public getConnectedClients(): Array<{ playerId: string; connectionId: string }> {
