@@ -1,8 +1,11 @@
+import { BlackjackLoopController } from '../game/blackjackLoop';
 import { RouletteLoopController } from '../game/rouletteLoop';
 import type {
   AdminPlayerSnapshot,
   AdminRoomSnapshot,
   AnnouncementEvent,
+  BlackjackActionKind,
+  BlackjackState,
   ChatMessage,
   FloatingReaction,
   GamePhase,
@@ -10,6 +13,8 @@ import type {
   MiniGameLeaderboards,
   MiniGameScoreEntry,
   PlayerRoundStatus,
+  PollItem,
+  PollState,
   ProposalVoteCandidateView,
   PublicPlayerView,
   RouletteState,
@@ -128,6 +133,9 @@ export class HostGameEngine {
     roulette: new Map(),
   };
   private rouletteLoop = new RouletteLoopController();
+  private blackjackLoop = new BlackjackLoopController();
+  private activePoll: PollItem | null = null;
+  private pollQueue: PollItem[] = [];
 
   constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
     this.roomCode = roomCode;
@@ -143,6 +151,7 @@ export class HostGameEngine {
       foundRank: null,
       foundVotes: new Set<string>(),
     });
+    this.syncBlackjackRoster();
   }
 
   public getRoomCode(): string {
@@ -254,6 +263,208 @@ export class HostGameEngine {
     return this.rouletteLoop.clearPlayerBets(player.id);
   }
 
+  // --- Blackjack Multijoueur ---
+  public getBlackjackState(): BlackjackState {
+    return this.blackjackLoop.getState();
+  }
+
+  public tickBlackjack(now = Date.now()): boolean {
+    return this.blackjackLoop.tick(now);
+  }
+
+  public placeBlackjackBet(playerId: string, amount: number): boolean {
+    const player = this.players.find((p) => p.id === playerId && p.connected);
+    if (!player) return false;
+    return this.blackjackLoop.placeBet(player.id, player.pseudo, amount);
+  }
+
+  public clearBlackjackBet(playerId: string): number {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return 0;
+    return this.blackjackLoop.clearBet(player.id);
+  }
+
+  public startBlackjackNow(playerId: string): boolean {
+    const player = this.players.find((p) => p.id === playerId && p.connected);
+    if (!player) return false;
+    return this.blackjackLoop.startNow(player.id);
+  }
+
+  public blackjackAction(playerId: string, action: BlackjackActionKind): boolean {
+    const player = this.players.find((p) => p.id === playerId && p.connected);
+    if (!player) return false;
+    return this.blackjackLoop.performAction(player.id, action);
+  }
+
+  private syncBlackjackRoster(): void {
+    const active = this.players
+      .filter((p) => p.connected)
+      .map((p) => ({ id: p.id, pseudo: p.pseudo }));
+    this.blackjackLoop.syncActivePlayers(active);
+  }
+
+  // --- Sondages en direct avec file d'attente (max 60 s) ---
+  public getPollState(): PollState {
+    return {
+      activePoll: this.activePoll
+        ? {
+            ...this.activePoll,
+            options: this.activePoll.options.map((o) => ({
+              ...o,
+              voterIds: [...o.voterIds],
+            })),
+          }
+        : null,
+      queueCount: this.pollQueue.length,
+      queuedQuestions: this.pollQueue.map((q) => q.question),
+    };
+  }
+
+  public createPoll(
+    authorId: string,
+    rawQuestion: string,
+    rawOptions: string[],
+    rawDurationSec: number,
+    imageDataUrl?: string,
+    queueIfBusy = false
+  ): { ok: boolean; reason?: string; queued?: boolean } {
+    const author = this.players.find((p) => p.id === authorId && p.connected);
+    if (!author) {
+      return { ok: false, reason: 'Joueur non reconnu ou déconnecté.' };
+    }
+
+    const question = rawQuestion.trim().replace(/\s+/g, ' ').slice(0, 120);
+    if (question.length < 2) {
+      return { ok: false, reason: 'La question doit contenir au moins 2 caractères.' };
+    }
+
+    const cleanOptions = rawOptions
+      .map((o) => o.trim().replace(/\s+/g, ' ').slice(0, 48))
+      .filter((o) => o.length > 0)
+      .slice(0, 4);
+
+    if (cleanOptions.length < 2) {
+      return { ok: false, reason: 'Ajoutez au moins 2 choix.' };
+    }
+
+    const cleanImageUrl =
+      typeof imageDataUrl === 'string' && imageDataUrl.trim().length > 0
+        ? imageDataUrl
+        : undefined;
+
+    if (
+      cleanImageUrl !== undefined &&
+      (!cleanImageUrl.startsWith('data:image/') || cleanImageUrl.length > 180 * 1024)
+    ) {
+      return { ok: false, reason: "Format ou poids d'image invalide." };
+    }
+
+    // Durée strictement bornée à 60 secondes max
+    const durationSec = Math.max(
+      10,
+      Math.min(60, Math.round(Number.isFinite(rawDurationSec) ? rawDurationSec : 45))
+    );
+    const now = Date.now();
+    const item: PollItem = {
+      id: `poll_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      question,
+      imageDataUrl: cleanImageUrl,
+      options: cleanOptions.map((text, idx) => ({
+        id: `opt_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        text,
+        voterIds: [],
+      })),
+      authorId: author.id,
+      authorPseudo: author.pseudo,
+      durationSec,
+      createdAt: now,
+      endsAt: null,
+      status: 'ACTIVE',
+    };
+
+    if (!this.activePoll) {
+      item.endsAt = now + durationSec * 1000;
+      this.activePoll = item;
+      return { ok: true, queued: false };
+    }
+
+    if (!queueIfBusy) {
+      return {
+        ok: false,
+        reason: 'Un sondage est déjà en cours — mettez-le en file d’attente !',
+      };
+    }
+
+    if (this.pollQueue.length >= 6) {
+      return { ok: false, reason: "La file d'attente de sondages est pleine (max 6)." };
+    }
+
+    this.pollQueue.push(item);
+    return { ok: true, queued: true };
+  }
+
+  public votePoll(playerId: string, pollId: string, optionId: string): boolean {
+    if (!this.activePoll || this.activePoll.status !== 'ACTIVE') return false;
+    if (this.activePoll.id !== pollId) return false;
+    if (this.activePoll.endsAt !== null && Date.now() >= this.activePoll.endsAt) return false;
+
+    const voter = this.players.find((p) => p.id === playerId && p.connected);
+    if (!voter) return false;
+
+    const targetOpt = this.activePoll.options.find((o) => o.id === optionId);
+    if (!targetOpt) return false;
+
+    let changed = false;
+    for (const opt of this.activePoll.options) {
+      const idx = opt.voterIds.indexOf(playerId);
+      if (opt.id === optionId) {
+        if (idx === -1) {
+          opt.voterIds.push(playerId);
+          changed = true;
+        }
+      } else if (idx !== -1) {
+        opt.voterIds.splice(idx, 1);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  public tickPolls(now = Date.now()): boolean {
+    if (!this.activePoll || this.activePoll.endsAt === null) {
+      if (!this.activePoll && this.pollQueue.length > 0) {
+        const next = this.pollQueue.shift()!;
+        next.status = 'ACTIVE';
+        next.endsAt = now + next.durationSec * 1000;
+        this.activePoll = next;
+        return true;
+      }
+      return false;
+    }
+
+    if (now < this.activePoll.endsAt) {
+      return false;
+    }
+
+    if (this.activePoll.status === 'ACTIVE') {
+      // Affiche les résultats pendant 6 s (ou 2 s s'il y a déjà un sondage en attente)
+      this.activePoll.status = 'RESULT';
+      this.activePoll.endsAt = now + (this.pollQueue.length > 0 ? 3_500 : 6_000);
+      return true;
+    }
+
+    // Fin d'affichage résultat -> lance le prochain en file s'il y en a un
+    if (this.pollQueue.length > 0) {
+      const next = this.pollQueue.shift()!;
+      next.status = 'ACTIVE';
+      next.endsAt = now + next.durationSec * 1000;
+      this.activePoll = next;
+    } else {
+      this.activePoll = null;
+    }
+    return true;
+  }
+
   public recordMiniGameScore(
     playerId: string,
     gameId: MiniGameId,
@@ -315,6 +526,7 @@ export class HostGameEngine {
     if (existing) {
       existing.connectionId = connectionId;
       existing.connected = true;
+      this.syncBlackjackRoster();
       this.emitEvent('INFO', `${existing.pseudo} est de retour dans la salle.`);
       this.reconcileAfterRosterChange();
       return { accepted: true, playerId: existing.id, pseudo: existing.pseudo };
@@ -347,6 +559,7 @@ export class HostGameEngine {
       foundVotes: new Set<string>(),
     });
 
+    this.syncBlackjackRoster();
     this.emitEvent('INFO', `${uniquePseudo} a rejoint le salon.`);
     return { accepted: true, playerId, pseudo: uniquePseudo };
   }
@@ -357,12 +570,14 @@ export class HostGameEngine {
 
     if (this.phase === 'LOBBY') {
       this.players = this.players.filter((p) => p.id !== player.id);
+      this.syncBlackjackRoster();
       this.emitEvent('PLAYER_LEFT', `${player.pseudo} a quitté le salon.`);
       return true;
     }
 
     player.connected = false;
     player.connectionId = null;
+    this.syncBlackjackRoster();
     this.emitEvent('PLAYER_LEFT', `${player.pseudo} s'est déconnecté(e).`, player.id);
 
     this.reconcileAfterRosterChange();
@@ -386,6 +601,7 @@ export class HostGameEngine {
   public startNewRound(): { ok: boolean; reason?: string } {
     // Nettoie les joueurs absents avant de relancer une manche
     this.players = this.players.filter((p) => p.connected || p.isHost);
+    this.syncBlackjackRoster();
     const connected = this.players.filter((p) => p.connected);
     if (connected.length < 2) {
       this.phase = 'LOBBY';
