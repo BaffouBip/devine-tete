@@ -206,6 +206,21 @@ class SoundEffectsManager {
       this.playTone(freq, idx * 0.055, 0.14, 'triangle', 0.06);
     });
   }
+
+  public playChipPlace(): void {
+    this.playTone(1180, 0, 0.045, 'triangle', 0.045);
+    this.playTone(1560, 0.02, 0.04, 'sine', 0.035);
+  }
+
+  public playRouletteTick(): void {
+    this.playTone(760, 0, 0.025, 'sine', 0.025);
+  }
+
+  public playRouletteWin(): void {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq, idx) => {
+      this.playTone(freq, idx * 0.065, 0.18, 'triangle', 0.065);
+    });
+  }
 }
 
 export const soundEffects = new SoundEffectsManager();
