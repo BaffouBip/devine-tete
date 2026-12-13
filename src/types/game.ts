@@ -89,12 +89,16 @@ export interface FloatingReaction {
   timestamp: number;
 }
 
-export interface FlappyScoreEntry {
+export type MiniGameId = 'flappy' | 'aim' | 'dodge' | 'tetris';
+
+export interface MiniGameScoreEntry {
   playerId: string;
   pseudo: string;
   bestScore: number;
   updatedAt: number;
 }
+
+export type MiniGameLeaderboards = Record<MiniGameId, MiniGameScoreEntry[]>;
 
 export type ClientToHostMessage =
   | {
@@ -134,8 +138,9 @@ export type ClientToHostMessage =
       label?: string;
     }
   | {
-      type: 'UPDATE_FLAPPY_SCORE';
+      type: 'UPDATE_MINIGAME_SCORE';
       playerId: string;
+      gameId: MiniGameId;
       score: number;
     }
   | {
@@ -150,7 +155,7 @@ export type HostToClientMessage =
       pseudo: string;
       state: SanitizedGameState;
       chatHistory?: ChatMessage[];
-      flappyLeaderboard?: FlappyScoreEntry[];
+      miniGameLeaderboards?: MiniGameLeaderboards;
     }
   | {
       type: 'JOIN_REJECTED';
@@ -179,8 +184,9 @@ export type HostToClientMessage =
       reaction: FloatingReaction;
     }
   | {
-      type: 'FLAPPY_LEADERBOARD_SYNC';
-      leaderboard: FlappyScoreEntry[];
+      type: 'MINIGAME_LEADERBOARD_SYNC';
+      gameId: MiniGameId;
+      leaderboard: MiniGameScoreEntry[];
     }
   | {
       type: 'PONG';
