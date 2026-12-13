@@ -168,6 +168,44 @@ class SoundEffectsManager {
   public playAxoBonk(): void {
     this.playGlideTone(220, 95, 0, 0.14, 'sine', 0.06);
   }
+
+  public playAimHit(bullseye: boolean): void {
+    if (bullseye) {
+      this.playTone(880, 0, 0.08, 'triangle', 0.06);
+      this.playTone(1318.5, 0.045, 0.12, 'triangle', 0.055);
+    } else {
+      this.playGlideTone(620, 920, 0, 0.075, 'triangle', 0.055);
+    }
+  }
+
+  public playAimMiss(): void {
+    this.playGlideTone(240, 130, 0, 0.13, 'triangle', 0.055);
+  }
+
+  public playPearlCollect(): void {
+    this.playTone(783.99, 0, 0.08, 'sine', 0.055);
+    this.playTone(1174.66, 0.05, 0.14, 'sine', 0.055);
+  }
+
+  public playTetrisRotate(): void {
+    this.playTone(540, 0, 0.045, 'sine', 0.035);
+  }
+
+  public playTetrisDrop(): void {
+    this.playGlideTone(250, 155, 0, 0.06, 'sine', 0.045);
+  }
+
+  public playTetrisLineClear(lines: number): void {
+    const notes =
+      lines >= 4
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : lines >= 2
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [587.33, 880.0];
+    notes.forEach((freq, idx) => {
+      this.playTone(freq, idx * 0.055, 0.14, 'triangle', 0.06);
+    });
+  }
 }
 
 export const soundEffects = new SoundEffectsManager();
