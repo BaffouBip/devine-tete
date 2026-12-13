@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
   Check,
-  CircleDot,
   Copy,
   Crosshair,
   LayoutGrid,
@@ -78,12 +77,6 @@ const MINI_GAME_BUTTONS: Array<{
     label: 'Tetris',
     title: 'Ouvrir Tetris Océan',
     icon: (c) => <LayoutGrid className={c} />,
-  },
-  {
-    id: 'roulette',
-    label: 'Roulette',
-    title: 'Ouvrir la Roulette Casino',
-    icon: (c) => <CircleDot className={c} />,
   },
 ];
 

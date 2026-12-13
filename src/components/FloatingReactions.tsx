@@ -165,13 +165,13 @@ export function FloatingReactions({
         })}
       </div>
 
-      {/* Barre de réactions dockée en bas au centre */}
-      <div className="fixed bottom-[4.25rem] left-1/2 z-30 -translate-x-1/2 sm:bottom-4">
+      {/* Barre de réactions verticale sur le bord droit (laisse tout le bas pour le casino) */}
+      <div className="fixed right-2.5 top-1/2 z-30 -translate-y-1/2 sm:right-3">
         <div
           data-testid="reaction-bar"
           role="toolbar"
           aria-label="Réactions rapides"
-          className="flex items-center gap-1 rounded-full border border-zinc-700/85 bg-zinc-900/92 px-2 py-1.5 shadow-2xl backdrop-blur-xl sm:gap-1.5 sm:px-2.5"
+          className="flex flex-col items-center gap-1 rounded-full border border-zinc-700/85 bg-zinc-900/92 px-1.5 py-2 shadow-2xl backdrop-blur-xl"
         >
           {REACTION_PRESETS.map((preset) => {
             const isPopping = poppingEmoji === preset.emoji;
@@ -183,23 +183,18 @@ export function FloatingReactions({
                 onClick={() => handleClick(preset)}
                 title={`Envoyer : ${preset.label}`}
                 aria-label={`Réaction ${preset.label}`}
-                className={`group flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-zinc-100 transition-all duration-150 hover:-translate-y-0.5 hover:bg-zinc-800 active:scale-90 sm:px-2.5 ${
+                className={`group flex h-9 w-9 items-center justify-center rounded-full text-zinc-100 transition-all duration-150 hover:scale-110 hover:bg-zinc-800 active:scale-90 ${
                   isPopping ? 'scale-115 bg-zinc-800' : ''
                 } ${cooldownActive ? 'opacity-80' : ''}`}
               >
-                <span className="text-base leading-none transition-transform duration-150 group-hover:scale-115 sm:text-lg">
+                <span className="text-lg leading-none transition-transform duration-150 group-hover:scale-115">
                   {preset.emoji}
                 </span>
-                {preset.showLabelInDock && (
-                  <span className="hidden text-[11px] text-zinc-300 group-hover:text-white md:inline">
-                    {preset.label}
-                  </span>
-                )}
               </button>
             );
           })}
 
-          <div className="mx-0.5 h-5 w-px bg-zinc-700/80" />
+          <div className="my-0.5 h-px w-6 bg-zinc-700/80" />
 
           <button
             type="button"
@@ -216,18 +211,17 @@ export function FloatingReactions({
                 ? 'Réactiver les émojis des joueurs'
                 : 'Masquer les émojis des joueurs'
             }
-            className={`flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition ${
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
               isReactionsMuted
                 ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30'
                 : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
             }`}
           >
             {isReactionsMuted ? (
-              <EyeOff className="h-3.5 w-3.5" />
+              <EyeOff className="h-4 w-4" />
             ) : (
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-4 w-4" />
             )}
-            <span className="hidden sm:inline">{isReactionsMuted ? 'Muets' : 'Mute'}</span>
           </button>
         </div>
       </div>

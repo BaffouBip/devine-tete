@@ -49,7 +49,7 @@ export function GameBoardScreen({
   });
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 pb-20 sm:px-6">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 pb-4 sm:px-6">
       {/* Bandeau d'état de la manche */}
       <section className="flex flex-col justify-between gap-4 rounded-3xl border border-zinc-800 bg-zinc-900/75 p-4 shadow-lg sm:flex-row sm:items-center sm:px-6">
         <div className="flex items-start gap-3">
