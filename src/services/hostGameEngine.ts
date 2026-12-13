@@ -6,6 +6,7 @@ import type {
   AnnouncementEvent,
   BlackjackActionKind,
   BlackjackState,
+  ChatAttachment,
   ChatMessage,
   FloatingReaction,
   GamePhase,
@@ -170,9 +171,61 @@ export class HostGameEngine {
     return [...this.chatHistory];
   }
 
-  public addChatMessage(senderId: string, rawText: string): ChatMessage | null {
-    const cleanText = rawText.trim().replace(/\s+/g, ' ').slice(0, 250);
-    if (!cleanText) return null;
+  private sanitizeChatAttachment(
+    raw: ChatAttachment | null | undefined
+  ): ChatAttachment | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+    if (!url) return undefined;
+
+    if (raw.kind === 'image') {
+      if (
+        (url.startsWith('data:image/') && url.length <= 220 * 1024) ||
+        (url.startsWith('https://') && url.length <= 500)
+      ) {
+        return { kind: 'image', url };
+      }
+      return undefined;
+    }
+
+    if (raw.kind === 'gif') {
+      if (
+        (url.startsWith('https://') && url.length <= 500) ||
+        (url.startsWith('data:image/gif') && url.length <= 450 * 1024)
+      ) {
+        return { kind: 'gif', url };
+      }
+      return undefined;
+    }
+
+    if (raw.kind === 'audio') {
+      if (
+        (url.startsWith('data:audio/') || url.startsWith('data:video/webm')) &&
+        url.length <= 360 * 1024
+      ) {
+        const durationSec =
+          typeof raw.durationSec === 'number' && Number.isFinite(raw.durationSec)
+            ? Math.max(1, Math.min(30, Math.round(raw.durationSec)))
+            : undefined;
+        return durationSec !== undefined
+          ? { kind: 'audio', url, durationSec }
+          : { kind: 'audio', url };
+      }
+      return undefined;
+    }
+
+    return undefined;
+  }
+
+  public addChatMessage(
+    senderId: string,
+    rawText: string,
+    rawAttachment?: ChatAttachment | null
+  ): ChatMessage | null {
+    const cleanText =
+      typeof rawText === 'string' ? rawText.trim().replace(/\s+/g, ' ').slice(0, 250) : '';
+    const cleanAttachment = this.sanitizeChatAttachment(rawAttachment);
+    if (!cleanText && !cleanAttachment) return null;
 
     const sender = this.players.find((p) => p.id === senderId && p.connected);
     if (!sender) return null;
@@ -183,12 +236,13 @@ export class HostGameEngine {
       senderPseudo: sender.pseudo,
       avatarColor: sender.avatarColor,
       text: cleanText,
+      ...(cleanAttachment ? { attachment: cleanAttachment } : {}),
       timestamp: Date.now(),
     };
 
     this.chatHistory.push(msg);
-    if (this.chatHistory.length > 80) {
-      this.chatHistory = this.chatHistory.slice(-80);
+    if (this.chatHistory.length > 50) {
+      this.chatHistory = this.chatHistory.slice(-50);
     }
     return msg;
   }
