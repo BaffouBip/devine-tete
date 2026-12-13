@@ -14,6 +14,7 @@ import type {
   MiniGameId,
   MiniGameLeaderboards,
   MiniGameScoreEntry,
+  RouletteState,
   SanitizedGameState,
 } from '../types/game';
 import { trackEvent } from '../utils/analytics';
@@ -35,12 +36,24 @@ export interface ProposalSubmitResult {
   error?: string;
 }
 
+const REACTIONS_MUTE_KEY = 'devinetete_reactions_muted';
+
+function loadReactionsMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(REACTIONS_MUTE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function createEmptyLeaderboards(): MiniGameLeaderboards {
   return {
     flappy: [],
     aim: [],
     dodge: [],
     tetris: [],
+    roulette: [],
   };
 }
 
@@ -51,6 +64,8 @@ export function useGameManager() {
   const [miniGameLeaderboards, setMiniGameLeaderboards] = useState<MiniGameLeaderboards>(
     createEmptyLeaderboards
   );
+  const [rouletteState, setRouletteState] = useState<RouletteState | null>(null);
+  const [isReactionsMuted, setIsReactionsMuted] = useState<boolean>(() => loadReactionsMuted());
   const [isConnecting, setIsConnecting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [connectionStatusText, setConnectionStatusText] = useState('');
@@ -81,9 +96,12 @@ export function useGameManager() {
   const autoResultsTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const reactionTimersRef = useRef<number[]>([]);
+  const reactionsMutedRef = useRef<boolean>(isReactionsMuted);
+  reactionsMutedRef.current = isReactionsMuted;
   const votingTickerStopRef = useRef<(() => void) | null>(null);
   const votingEarlyFinalizeTimerRef = useRef<number | null>(null);
   const syncHostVotingTimersRef = useRef<() => void>(() => {});
+  const rouletteTickerStopRef = useRef<(() => void) | null>(null);
 
   const prevEventIdRef = useRef<string | null>(null);
   const prevPhaseRef = useRef<GamePhase | null>(null);
@@ -105,6 +123,10 @@ export function useGameManager() {
 
   const clearTimers = useCallback(() => {
     stopVotingTimers();
+    if (rouletteTickerStopRef.current) {
+      rouletteTickerStopRef.current();
+      rouletteTickerStopRef.current = null;
+    }
     if (autoResultsTimerRef.current !== null) {
       window.clearTimeout(autoResultsTimerRef.current);
       autoResultsTimerRef.current = null;
@@ -128,6 +150,7 @@ export function useGameManager() {
   }, []);
 
   const appendReaction = useCallback((reaction: FloatingReaction) => {
+    if (reactionsMutedRef.current) return;
     soundEffects.playReactionPop(reaction.emoji);
     setFloatingReactions((prev) =>
       prev.some((existing) => existing.id === reaction.id)
@@ -271,6 +294,20 @@ export function useGameManager() {
     [appendReaction]
   );
 
+  const broadcastRouletteState = useCallback((nextRoulette: RouletteState) => {
+    setRouletteState(nextRoulette);
+    const engine = hostEngineRef.current;
+    const transport = transportRef.current;
+    if (!engine || !transport) return;
+
+    for (const client of engine.getConnectedClients()) {
+      transport.sendToClient(client.connectionId, {
+        type: 'ROULETTE_STATE_SYNC',
+        rouletteState: nextRoulette,
+      });
+    }
+  }, []);
+
   const broadcastMiniGameLeaderboard = useCallback(
     (gameId: MiniGameId, leaderboard: MiniGameScoreEntry[]) => {
       setMiniGameLeaderboards((prev) => ({
@@ -409,6 +446,7 @@ export function useGameManager() {
       setChatMessages([]);
       setFloatingReactions([]);
       setMiniGameLeaderboards(createEmptyLeaderboards());
+      setRouletteState(null);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -458,6 +496,7 @@ export function useGameManager() {
                   state: activeEngine.buildSanitizedStateForPlayer(res.playerId),
                   chatHistory: activeEngine.getChatHistory(),
                   miniGameLeaderboards: activeEngine.getAllMiniGameLeaderboards(),
+                  rouletteState: activeEngine.getRouletteState(),
                 });
                 broadcastStateToAll();
                 break;
@@ -547,6 +586,26 @@ export function useGameManager() {
                 break;
               }
 
+              case 'ROULETTE_PLACE_BET': {
+                if (
+                  activeEngine.placeRouletteBet(
+                    message.playerId,
+                    message.betKey,
+                    message.amount
+                  )
+                ) {
+                  broadcastRouletteState(activeEngine.getRouletteState());
+                }
+                break;
+              }
+
+              case 'ROULETTE_CLEAR_BETS': {
+                if (activeEngine.clearPlayerRouletteBets(message.playerId) > 0) {
+                  broadcastRouletteState(activeEngine.getRouletteState());
+                }
+                break;
+              }
+
               case 'LEAVE_ROOM': {
                 const changed = activeEngine.handlePlayerDisconnected(connectionId);
                 if (changed) {
@@ -586,6 +645,14 @@ export function useGameManager() {
         );
 
         broadcastStateToAll();
+        broadcastRouletteState(engine.getRouletteState());
+        rouletteTickerStopRef.current = createBackgroundInterval(() => {
+          const activeEngine = hostEngineRef.current;
+          if (!activeEngine) return;
+          if (activeEngine.tickRoulette()) {
+            broadcastRouletteState(activeEngine.getRouletteState());
+          }
+        }, 250);
         trackEvent('room_created', { room_code: normalizedCode });
         setIsConnecting(false);
         setConnectionStatusText('');
@@ -606,6 +673,7 @@ export function useGameManager() {
       broadcastChatMessage,
       broadcastMiniGameLeaderboard,
       broadcastReaction,
+      broadcastRouletteState,
       broadcastStateToAll,
       cleanupTransportOnly,
       scheduleAutoResultsIfAllResolved,
@@ -691,7 +759,11 @@ export function useGameManager() {
                       aim: message.miniGameLeaderboards.aim ?? [],
                       dodge: message.miniGameLeaderboards.dodge ?? [],
                       tetris: message.miniGameLeaderboards.tetris ?? [],
+                      roulette: message.miniGameLeaderboards.roulette ?? [],
                     });
+                  }
+                  if (message.rouletteState) {
+                    setRouletteState(message.rouletteState);
                   }
                   applyIncomingState(message.state);
                   finishHandshake({ ok: true });
@@ -727,6 +799,11 @@ export function useGameManager() {
                   break;
                 }
 
+                case 'ROULETTE_STATE_SYNC': {
+                  setRouletteState(message.rouletteState);
+                  break;
+                }
+
                 case 'PROPOSAL_ACK': {
                   if (pendingProposalResolverRef.current) {
                     const resolver = pendingProposalResolverRef.current;
@@ -751,6 +828,7 @@ export function useGameManager() {
                   setChatMessages([]);
                   setFloatingReactions([]);
                   setMiniGameLeaderboards(createEmptyLeaderboards());
+                  setRouletteState(null);
                   setHostClosedReason(message.reason);
                   break;
                 }
@@ -840,6 +918,7 @@ export function useGameManager() {
           setChatMessages([]);
           setFloatingReactions([]);
           setMiniGameLeaderboards(createEmptyLeaderboards());
+          setRouletteState(null);
           setHostClosedReason(res.error ?? fallbackReason);
           return;
         }
@@ -869,6 +948,7 @@ export function useGameManager() {
         setChatMessages([]);
         setFloatingReactions([]);
         setMiniGameLeaderboards(createEmptyLeaderboards());
+        setRouletteState(null);
         setHostClosedReason(fallbackReason);
       }
     },
@@ -899,6 +979,7 @@ export function useGameManager() {
       setChatMessages([]);
       setFloatingReactions([]);
       setMiniGameLeaderboards(createEmptyLeaderboards());
+      setRouletteState(null);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -1176,6 +1257,50 @@ export function useGameManager() {
     [broadcastMiniGameLeaderboard]
   );
 
+  const placeRouletteBet = useCallback(
+    (betKey: string, amount: number): boolean => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const ok = hostEngineRef.current.placeRouletteBet(
+          hostEngineRef.current.getHostPlayerId(),
+          betKey,
+          amount
+        );
+        if (ok) {
+          broadcastRouletteState(hostEngineRef.current.getRouletteState());
+        }
+        return ok;
+      }
+
+      if (!transportRef.current?.isConnected()) return false;
+      transportRef.current.sendToHost({
+        type: 'ROULETTE_PLACE_BET',
+        playerId: playerIdRef.current,
+        betKey,
+        amount,
+      });
+      return true;
+    },
+    [broadcastRouletteState]
+  );
+
+  const clearRouletteBets = useCallback(() => {
+    if (roleRef.current === 'host' && hostEngineRef.current) {
+      if (
+        hostEngineRef.current.clearPlayerRouletteBets(
+          hostEngineRef.current.getHostPlayerId()
+        ) > 0
+      ) {
+        broadcastRouletteState(hostEngineRef.current.getRouletteState());
+      }
+      return;
+    }
+
+    transportRef.current?.sendToHost({
+      type: 'ROULETTE_CLEAR_BETS',
+      playerId: playerIdRef.current,
+    });
+  }, [broadcastRouletteState]);
+
   const leaveRoom = useCallback(() => {
     autoReconnectAbortRef.current = true;
     activeClientCredsRef.current = null;
@@ -1210,6 +1335,7 @@ export function useGameManager() {
     setChatMessages([]);
     setFloatingReactions([]);
     setMiniGameLeaderboards(createEmptyLeaderboards());
+    setRouletteState(null);
     setToastEvent(null);
     setErrorMessage(null);
 
@@ -1225,6 +1351,22 @@ export function useGameManager() {
     soundEffects.setMuted(nextMuted);
     setIsMuted(nextMuted);
   }, [isMuted]);
+
+  const toggleReactionsMute = useCallback(() => {
+    setIsReactionsMuted((prev) => {
+      const next = !prev;
+      reactionsMutedRef.current = next;
+      if (next) {
+        setFloatingReactions([]);
+      }
+      try {
+        window.localStorage.setItem(REACTIONS_MUTE_KEY, String(next));
+      } catch {
+        // Ignorer
+      }
+      return next;
+    });
+  }, []);
 
   const dismissRestorableSession = useCallback(() => {
     clearStoredSession();
@@ -1244,6 +1386,7 @@ export function useGameManager() {
     chatMessages,
     floatingReactions,
     miniGameLeaderboards,
+    rouletteState,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -1251,6 +1394,7 @@ export function useGameManager() {
     toastEvent,
     hostClosedReason,
     isMuted,
+    isReactionsMuted,
     restorableSession,
     defaultPseudo,
     createRoom,
@@ -1265,8 +1409,11 @@ export function useGameManager() {
     sendChatMessage,
     sendReaction,
     reportMiniGameScore,
+    placeRouletteBet,
+    clearRouletteBets,
     leaveRoom,
     toggleMute,
+    toggleReactionsMute,
     dismissRestorableSession,
     clearError,
     acknowledgeHostClosed,
