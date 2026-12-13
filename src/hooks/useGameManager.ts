@@ -17,6 +17,7 @@ import type {
   SanitizedGameState,
 } from '../types/game';
 import { trackEvent } from '../utils/analytics';
+import { createBackgroundInterval } from '../utils/backgroundTimer';
 import { isValidRoomCode, normalizeRoomCode } from '../utils/roomCode';
 import {
   clearStoredSession,
@@ -80,6 +81,9 @@ export function useGameManager() {
   const autoResultsTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const reactionTimersRef = useRef<number[]>([]);
+  const votingTickerStopRef = useRef<(() => void) | null>(null);
+  const votingEarlyFinalizeTimerRef = useRef<number | null>(null);
+  const syncHostVotingTimersRef = useRef<() => void>(() => {});
 
   const prevEventIdRef = useRef<string | null>(null);
   const prevPhaseRef = useRef<GamePhase | null>(null);
@@ -88,7 +92,19 @@ export function useGameManager() {
 
   const pendingProposalResolverRef = useRef<((res: ProposalSubmitResult) => void) | null>(null);
 
+  const stopVotingTimers = useCallback(() => {
+    if (votingTickerStopRef.current) {
+      votingTickerStopRef.current();
+      votingTickerStopRef.current = null;
+    }
+    if (votingEarlyFinalizeTimerRef.current !== null) {
+      window.clearTimeout(votingEarlyFinalizeTimerRef.current);
+      votingEarlyFinalizeTimerRef.current = null;
+    }
+  }, []);
+
   const clearTimers = useCallback(() => {
+    stopVotingTimers();
     if (autoResultsTimerRef.current !== null) {
       window.clearTimeout(autoResultsTimerRef.current);
       autoResultsTimerRef.current = null;
@@ -103,7 +119,7 @@ export function useGameManager() {
       }
       reactionTimersRef.current = [];
     }
-  }, []);
+  }, [stopVotingTimers]);
 
   const appendChatMessage = useCallback((msg: ChatMessage) => {
     setChatMessages((prev) =>
@@ -218,6 +234,7 @@ export function useGameManager() {
     const hostState = engine.buildSanitizedStateForPlayer(engine.getHostPlayerId());
     applyIncomingState(hostState);
     adminTelemetryRef.current?.publishSnapshot(engine.buildAdminSnapshot());
+    syncHostVotingTimersRef.current();
   }, [applyIncomingState]);
 
   const broadcastChatMessage = useCallback(
@@ -295,6 +312,46 @@ export function useGameManager() {
       }, 2800);
     }
   }, [broadcastStateToAll]);
+
+  syncHostVotingTimersRef.current = () => {
+    const engine = hostEngineRef.current;
+    const votingEndsAt = engine?.getVotingEndsAt() ?? null;
+
+    if (!engine || votingEndsAt === null) {
+      stopVotingTimers();
+      return;
+    }
+
+    if (!votingTickerStopRef.current) {
+      votingTickerStopRef.current = createBackgroundInterval(() => {
+        const activeEngine = hostEngineRef.current;
+        if (!activeEngine || activeEngine.getVotingEndsAt() === null) {
+          stopVotingTimers();
+          return;
+        }
+        if (activeEngine.finalizeProposalVote(false)) {
+          stopVotingTimers();
+          broadcastStateToAll();
+        }
+      }, 250);
+    }
+
+    if (engine.hasAllVotersVoted()) {
+      if (votingEarlyFinalizeTimerRef.current === null) {
+        votingEarlyFinalizeTimerRef.current = window.setTimeout(() => {
+          votingEarlyFinalizeTimerRef.current = null;
+          const activeEngine = hostEngineRef.current;
+          if (activeEngine && activeEngine.finalizeProposalVote(true)) {
+            stopVotingTimers();
+            broadcastStateToAll();
+          }
+        }, 1200);
+      }
+    } else if (votingEarlyFinalizeTimerRef.current !== null) {
+      window.clearTimeout(votingEarlyFinalizeTimerRef.current);
+      votingEarlyFinalizeTimerRef.current = null;
+    }
+  };
 
   const cleanupTransportOnly = useCallback(() => {
     clearTimers();
@@ -420,6 +477,18 @@ export function useGameManager() {
                   reason: res.reason,
                 });
                 if (res.accepted) {
+                  broadcastStateToAll();
+                }
+                break;
+              }
+
+              case 'VOTE_PROPOSAL': {
+                const res = activeEngine.voteProposal(
+                  message.playerId,
+                  message.targetPlayerId,
+                  message.candidateId
+                );
+                if (res.changed) {
                   broadcastStateToAll();
                 }
                 break;
@@ -965,6 +1034,31 @@ export function useGameManager() {
     [broadcastStateToAll]
   );
 
+  const voteProposal = useCallback(
+    (targetPlayerId: string, candidateId: string) => {
+      soundEffects.playVoteTick(true);
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const res = hostEngineRef.current.voteProposal(
+          hostEngineRef.current.getHostPlayerId(),
+          targetPlayerId,
+          candidateId
+        );
+        if (res.changed) {
+          broadcastStateToAll();
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'VOTE_PROPOSAL',
+        playerId: playerIdRef.current,
+        targetPlayerId,
+        candidateId,
+      });
+    },
+    [broadcastStateToAll]
+  );
+
   const toggleFoundVote = useCallback(
     (targetPlayerId: string) => {
       const target = gameState?.players.find((p) => p.id === targetPlayerId);
@@ -1165,6 +1259,7 @@ export function useGameManager() {
     startNewRound,
     endRoundToResults,
     submitProposal,
+    voteProposal,
     toggleFoundVote,
     surrenderCard,
     sendChatMessage,
