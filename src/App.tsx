@@ -12,14 +12,21 @@ import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
 import { HostDisconnectedModal } from './components/HostDisconnectedModal';
 import { LobbyScreen } from './components/LobbyScreen';
+import { PollWidget } from './components/PollWidget';
 import { ResultsScreen } from './components/ResultsScreen';
 import { CasinoRouletteSection } from './components/CasinoRouletteSection';
 import { SubmissionScreen } from './components/SubmissionScreen';
+import { BlackjackLoopController } from './game/blackjackLoop';
 import { RouletteLoopController } from './game/rouletteLoop';
 import { calculateMiniGameEarnedPoints } from './game/rouletteRules';
 import { useGameManager } from './hooks/useGameManager';
 import { SiteVisitorBeacon } from './services/adminTelemetry';
-import type { MiniGameId, RouletteState } from './types/game';
+import type {
+  BlackjackActionKind,
+  BlackjackState,
+  MiniGameId,
+  RouletteState,
+} from './types/game';
 import { createBackgroundInterval } from './utils/backgroundTimer';
 import { soundEffects } from './utils/soundEffects';
 
@@ -84,6 +91,8 @@ function GameView() {
     floatingReactions,
     miniGameLeaderboards,
     rouletteState,
+    blackjackState,
+    pollState,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -108,6 +117,12 @@ function GameView() {
     reportMiniGameScore,
     placeRouletteBet,
     clearRouletteBets,
+    createPoll,
+    votePoll,
+    placeBlackjackBet,
+    clearBlackjackBet,
+    startBlackjackNow,
+    performBlackjackAction,
     leaveRoom,
     toggleMute,
     toggleReactionsMute,
@@ -135,19 +150,39 @@ function GameView() {
   const lastRoundBetsRef = useRef<Array<{ betKey: string; amount: number }>>([]);
   const [canRebet, setCanRebet] = useState(false);
 
-  // Boucle locale hors salle pour que la roulette tourne en continu même sur l'accueil
+  const soloBlackjackRef = useRef<BlackjackLoopController | null>(null);
+  if (!soloBlackjackRef.current) {
+    const ctrl = new BlackjackLoopController();
+    ctrl.syncActivePlayers([{ id: 'solo_player', pseudo: defaultPseudo.trim() || 'Toi' }]);
+    soloBlackjackRef.current = ctrl;
+  }
+  const [soloBlackjackState, setSoloBlackjackState] = useState<BlackjackState>(() =>
+    soloBlackjackRef.current!.getState()
+  );
+  const lastSettledBlackjackKeyRef = useRef<string | null>(null);
+
+  // Boucle locale hors salle pour que Roulette et Blackjack tournent en continu même sur l'accueil
   useEffect(() => {
     if (gameState) return;
+    const pseudo = defaultPseudo.trim() || 'Toi';
+    const ctrl = soloBlackjackRef.current!;
+    ctrl.syncActivePlayers([{ id: 'solo_player', pseudo }]);
     setSoloRouletteState(soloRouletteRef.current.getState());
+    setSoloBlackjackState(ctrl.getState());
     const stop = createBackgroundInterval(() => {
       if (soloRouletteRef.current.tick()) {
         setSoloRouletteState(soloRouletteRef.current.getState());
       }
+      if (ctrl.tick()) {
+        setSoloBlackjackState(ctrl.getState());
+      }
     }, 250);
     return stop;
-  }, [gameState]);
+  }, [gameState, defaultPseudo]);
 
   const activeRouletteState = gameState && rouletteState ? rouletteState : soloRouletteState;
+  const activeBlackjackState =
+    gameState && blackjackState ? blackjackState : soloBlackjackState;
   const activeRouletteViewerId = gameState ? gameState.viewerId : 'solo_player';
 
   const updateChips = (updater: (prev: number) => number) => {
@@ -219,6 +254,34 @@ function GameView() {
       }, 4800);
     }
   }, [activeRouletteState, activeRouletteViewerId, gameState, reportMiniGameScore]);
+
+  // Règlement automatique des gains Blackjack en jetons
+  useEffect(() => {
+    if (activeBlackjackState.phase !== 'RESULT') return;
+    const settleKey = `${gameState?.roomCode ?? 'solo'}_${activeBlackjackState.roundId}`;
+    if (lastSettledBlackjackKeyRef.current === settleKey) return;
+    lastSettledBlackjackKeyRef.current = settleKey;
+
+    const mySeat = activeBlackjackState.seats.find(
+      (s) => s.playerId === activeRouletteViewerId
+    );
+    if (mySeat && mySeat.payout > 0) {
+      updateChips((prev) => prev + mySeat.payout);
+      soundEffects.playRouletteWin();
+      if (gameState) {
+        reportMiniGameScore('roulette', mySeat.payout);
+      }
+      setMiniGameBests((prev) => {
+        const nextBest = Math.max(prev.roulette, mySeat.payout);
+        try {
+          window.localStorage.setItem(MINIGAME_STORAGE_KEYS.roulette, String(nextBest));
+        } catch {
+          // Ignorer
+        }
+        return { ...prev, roulette: nextBest };
+      });
+    }
+  }, [activeBlackjackState, activeRouletteViewerId, gameState, reportMiniGameScore]);
 
   useEffect(() => {
     return () => {
@@ -343,6 +406,98 @@ function GameView() {
     setCanRebet(false);
   };
 
+  const handlePlaceBlackjackBet = (amount: number) => {
+    if (casinoChips < amount) return;
+    if (activeBlackjackState.phase !== 'BETTING') return;
+    if (
+      activeBlackjackState.phaseEndsAt !== null &&
+      activeBlackjackState.phaseEndsAt - Date.now() < 250
+    ) {
+      return;
+    }
+
+    if (gameState) {
+      if (placeBlackjackBet(amount)) {
+        updateChips((prev) => prev - amount);
+        soundEffects.playChipPlace();
+      }
+    } else {
+      const pseudo = defaultPseudo.trim() || 'Toi';
+      const ctrl = soloBlackjackRef.current!;
+      ctrl.syncActivePlayers([{ id: 'solo_player', pseudo }]);
+      if (ctrl.placeBet('solo_player', pseudo, amount)) {
+        updateChips((prev) => prev - amount);
+        setSoloBlackjackState(ctrl.getState());
+        soundEffects.playChipPlace();
+      }
+    }
+  };
+
+  const handleClearBlackjackBet = () => {
+    if (activeBlackjackState.phase !== 'BETTING') return;
+    const mySeat = activeBlackjackState.seats.find(
+      (s) => s.playerId === activeRouletteViewerId
+    );
+    if (!mySeat || mySeat.bet <= 0) return;
+
+    if (gameState) {
+      clearBlackjackBet();
+      updateChips((prev) => prev + mySeat.bet);
+    } else {
+      const ctrl = soloBlackjackRef.current!;
+      const refunded = ctrl.clearBet('solo_player');
+      if (refunded > 0) {
+        updateChips((prev) => prev + refunded);
+        setSoloBlackjackState(ctrl.getState());
+      }
+    }
+  };
+
+  const handleStartBlackjackNow = () => {
+    if (gameState) {
+      startBlackjackNow();
+    } else {
+      const ctrl = soloBlackjackRef.current!;
+      if (ctrl.startNow('solo_player')) {
+        setSoloBlackjackState(ctrl.getState());
+      }
+    }
+  };
+
+  const handleBlackjackAction = (action: BlackjackActionKind) => {
+    const mySeat = activeBlackjackState.seats.find(
+      (s) => s.playerId === activeRouletteViewerId
+    );
+    if (action === 'double') {
+      if (
+        !mySeat ||
+        mySeat.cards.length !== 2 ||
+        mySeat.doubled ||
+        mySeat.bet <= 0 ||
+        casinoChips < mySeat.bet
+      ) {
+        return;
+      }
+    }
+
+    if (gameState) {
+      performBlackjackAction(action);
+      if (action === 'double' && mySeat) {
+        updateChips((prev) => prev - mySeat.bet);
+        soundEffects.playChipPlace();
+      }
+    } else {
+      const ctrl = soloBlackjackRef.current!;
+      if (ctrl.performAction('solo_player', action)) {
+        if (action === 'double' && mySeat) {
+          updateChips((prev) => prev - mySeat.bet);
+          soundEffects.playChipPlace();
+        }
+        setSoloBlackjackState(ctrl.getState());
+      }
+    }
+  };
+
   const visitorBeaconRef = useRef<SiteVisitorBeacon | null>(null);
 
   useEffect(() => {
@@ -375,10 +530,10 @@ function GameView() {
 
       {/* Petite annonce flottante en fin de tour de Roulette si des joueurs ont misé */}
       {rouletteToast && (
-        <div className="pointer-events-none fixed right-4 top-[4.5rem] z-40 max-w-sm">
+        <div className="pointer-events-none fixed bottom-5 left-1/2 z-40 w-[92%] max-w-md -translate-x-1/2">
           <div
             data-testid="roulette-announcement-toast"
-            className="flex items-center gap-2 rounded-2xl border border-amber-400/40 bg-zinc-900/95 px-3.5 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-xl"
+            className="flex items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-zinc-900/95 px-3.5 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-xl"
           >
             <Coins className="h-4 w-4 shrink-0 text-amber-300" />
             <span>{rouletteToast}</span>
@@ -481,9 +636,10 @@ function GameView() {
           />
         )}
 
-        {/* Table de Casino Roulette toujours visible en dessous du jeu */}
+        {/* Table de Casino Roulette & Blackjack toujours visible en dessous du jeu */}
         <CasinoRouletteSection
           rouletteState={activeRouletteState}
+          blackjackState={activeBlackjackState}
           viewerId={activeRouletteViewerId}
           casinoChips={casinoChips}
           miniGamePoints={miniGamePoints}
@@ -492,14 +648,24 @@ function GameView() {
           onClearBets={handleClearRouletteBets}
           onRebet={handleRebet}
           canRebet={canRebet}
+          onPlaceBlackjackBet={handlePlaceBlackjackBet}
+          onClearBlackjackBet={handleClearBlackjackBet}
+          onStartBlackjackNow={handleStartBlackjackNow}
+          onBlackjackAction={handleBlackjackAction}
           roomLeaderboard={miniGameLeaderboards.roulette}
           inRoom={Boolean(gameState)}
         />
       </main>
 
-      {/* Chat live et réactions flottantes disponibles dès qu'on est dans une salle */}
+      {/* Sondages rapides (POLE), chat live et réactions flottantes dès qu'on est dans une salle */}
       {gameState && (
         <>
+          <PollWidget
+            pollState={pollState ?? { activePoll: null, queueCount: 0, queuedQuestions: [] }}
+            viewerId={gameState.viewerId}
+            onCreatePoll={createPoll}
+            onVotePoll={votePoll}
+          />
           <FloatingReactions
             reactions={floatingReactions}
             isReactionsMuted={isReactionsMuted}
