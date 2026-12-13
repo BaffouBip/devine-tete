@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Info, Loader2, PartyPopper } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
+import { AimTrainerDrawer } from './components/AimTrainerDrawer';
+import { AxoTetrisDrawer } from './components/AxoTetrisDrawer';
 import { ChatDrawer } from './components/ChatDrawer';
+import { DodgeArenaDrawer } from './components/DodgeArenaDrawer';
 import { FlappyAxolotlDrawer } from './components/FlappyAxolotlDrawer';
 import { FloatingReactions } from './components/FloatingReactions';
 import { GameBoardScreen } from './components/GameBoardScreen';
@@ -13,17 +16,32 @@ import { ResultsScreen } from './components/ResultsScreen';
 import { SubmissionScreen } from './components/SubmissionScreen';
 import { useGameManager } from './hooks/useGameManager';
 import { SiteVisitorBeacon } from './services/adminTelemetry';
+import type { MiniGameId } from './types/game';
 
-const FLAPPY_BEST_STORAGE_KEY = 'devinetete_flappy_best';
+const MINIGAME_STORAGE_KEYS: Record<MiniGameId, string> = {
+  flappy: 'devinetete_flappy_best',
+  aim: 'devinetete_aim_best',
+  dodge: 'devinetete_dodge_best',
+  tetris: 'devinetete_tetris_best',
+};
 
-function loadFlappyBest(): number {
+function loadSingleBest(key: string): number {
   if (typeof window === 'undefined') return 0;
   try {
-    const raw = Number(window.localStorage.getItem(FLAPPY_BEST_STORAGE_KEY) || '0');
+    const raw = Number(window.localStorage.getItem(key) || '0');
     return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
   } catch {
     return 0;
   }
+}
+
+function loadAllMiniGameBests(): Record<MiniGameId, number> {
+  return {
+    flappy: loadSingleBest(MINIGAME_STORAGE_KEYS.flappy),
+    aim: loadSingleBest(MINIGAME_STORAGE_KEYS.aim),
+    dodge: loadSingleBest(MINIGAME_STORAGE_KEYS.dodge),
+    tetris: loadSingleBest(MINIGAME_STORAGE_KEYS.tetris),
+  };
 }
 
 function isAdminRoute(): boolean {
@@ -43,7 +61,7 @@ function GameView() {
     gameState,
     chatMessages,
     floatingReactions,
-    flappyLeaderboard,
+    miniGameLeaderboards,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -63,7 +81,7 @@ function GameView() {
     surrenderCard,
     sendChatMessage,
     sendReaction,
-    reportFlappyScore,
+    reportMiniGameScore,
     leaveRoom,
     toggleMute,
     dismissRestorableSession,
@@ -71,27 +89,36 @@ function GameView() {
     acknowledgeHostClosed,
   } = useGameManager();
 
-  const [isFlappyOpen, setIsFlappyOpen] = useState(false);
-  const [flappyBestScore, setFlappyBestScore] = useState<number>(() => loadFlappyBest());
+  const [activeMiniGame, setActiveMiniGame] = useState<MiniGameId | null>(null);
+  const [miniGameBests, setMiniGameBests] = useState<Record<MiniGameId, number>>(() =>
+    loadAllMiniGameBests()
+  );
 
-  const handleNewFlappyBest = (best: number) => {
-    setFlappyBestScore((prev) => {
-      const next = Math.max(prev, Math.floor(best));
+  const handleToggleMiniGame = (gameId: MiniGameId) => {
+    setActiveMiniGame((prev) => (prev === gameId ? null : gameId));
+  };
+
+  const handleNewMiniGameBest = (gameId: MiniGameId, best: number) => {
+    setMiniGameBests((prev) => {
+      const nextBest = Math.max(prev[gameId], Math.floor(best));
       try {
-        window.localStorage.setItem(FLAPPY_BEST_STORAGE_KEY, String(next));
+        window.localStorage.setItem(MINIGAME_STORAGE_KEYS[gameId], String(nextBest));
       } catch {
         // Ignorer
       }
-      return next;
+      return {
+        ...prev,
+        [gameId]: nextBest,
+      };
     });
     if (gameState) {
-      reportFlappyScore(best);
+      reportMiniGameScore(gameId, best);
     }
   };
 
-  const handleFlappyRunFinished = (score: number) => {
+  const handleMiniGameRunFinished = (gameId: MiniGameId, score: number) => {
     if (gameState && score > 0) {
-      reportFlappyScore(score);
+      reportMiniGameScore(gameId, score);
     }
   };
 
@@ -118,9 +145,9 @@ function GameView() {
         phase={gameState?.phase}
         roundNumber={gameState?.roundNumber}
         isMuted={isMuted}
-        isFlappyOpen={isFlappyOpen}
-        flappyBestScore={flappyBestScore}
-        onToggleFlappy={() => setIsFlappyOpen((prev) => !prev)}
+        activeMiniGame={activeMiniGame}
+        miniGameBests={miniGameBests}
+        onToggleMiniGame={handleToggleMiniGame}
         onToggleMute={toggleMute}
         onLeaveRoom={gameState ? leaveRoom : undefined}
       />
@@ -235,14 +262,47 @@ function GameView() {
         </>
       )}
 
-      {/* Mini-jeu Flappy Axolotl accessible à tout moment via le header */}
+      {/* Un seul mini-jeu ouvert à la fois dans le même espace à gauche */}
       <FlappyAxolotlDrawer
-        isOpen={isFlappyOpen}
-        onClose={() => setIsFlappyOpen(false)}
-        personalBest={flappyBestScore}
-        onNewPersonalBest={handleNewFlappyBest}
-        onRunFinished={handleFlappyRunFinished}
-        roomLeaderboard={flappyLeaderboard}
+        isOpen={activeMiniGame === 'flappy'}
+        onClose={() => setActiveMiniGame(null)}
+        personalBest={miniGameBests.flappy}
+        onNewPersonalBest={(best) => handleNewMiniGameBest('flappy', best)}
+        onRunFinished={(score) => handleMiniGameRunFinished('flappy', score)}
+        roomLeaderboard={miniGameLeaderboards.flappy}
+        viewerId={gameState?.viewerId}
+        inRoom={Boolean(gameState)}
+      />
+
+      <AimTrainerDrawer
+        isOpen={activeMiniGame === 'aim'}
+        onClose={() => setActiveMiniGame(null)}
+        personalBest={miniGameBests.aim}
+        onNewPersonalBest={(best) => handleNewMiniGameBest('aim', best)}
+        onRunFinished={(score) => handleMiniGameRunFinished('aim', score)}
+        roomLeaderboard={miniGameLeaderboards.aim}
+        viewerId={gameState?.viewerId}
+        inRoom={Boolean(gameState)}
+      />
+
+      <DodgeArenaDrawer
+        isOpen={activeMiniGame === 'dodge'}
+        onClose={() => setActiveMiniGame(null)}
+        personalBest={miniGameBests.dodge}
+        onNewPersonalBest={(best) => handleNewMiniGameBest('dodge', best)}
+        onRunFinished={(score) => handleMiniGameRunFinished('dodge', score)}
+        roomLeaderboard={miniGameLeaderboards.dodge}
+        viewerId={gameState?.viewerId}
+        inRoom={Boolean(gameState)}
+      />
+
+      <AxoTetrisDrawer
+        isOpen={activeMiniGame === 'tetris'}
+        onClose={() => setActiveMiniGame(null)}
+        personalBest={miniGameBests.tetris}
+        onNewPersonalBest={(best) => handleNewMiniGameBest('tetris', best)}
+        onRunFinished={(score) => handleMiniGameRunFinished('tetris', score)}
+        roomLeaderboard={miniGameLeaderboards.tetris}
         viewerId={gameState?.viewerId}
         inRoom={Boolean(gameState)}
       />
