@@ -28,6 +28,7 @@ interface MiniGameDrawerShellProps {
   emptyLeaderboardText: string;
   panelTestId: string;
   closeTestId: string;
+  customWidthClass?: string;
   children: ReactNode;
   footerExtras?: ReactNode;
 }
@@ -49,10 +50,11 @@ export function MiniGameDrawerShell({
   emptyLeaderboardText,
   panelTestId,
   closeTestId,
+  customWidthClass,
   children,
   footerExtras,
 }: MiniGameDrawerShellProps) {
-  const panelWidthClass = isLarge ? 'w-[396px]' : 'w-[332px]';
+  const panelWidthClass = customWidthClass ?? (isLarge ? 'w-[396px]' : 'w-[332px]');
 
   return (
     <aside

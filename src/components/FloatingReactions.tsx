@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import type { FloatingReaction } from '../types/game';
 
 export interface ReactionPreset {
@@ -68,10 +69,17 @@ function buildSwarmParticles(reactionId: string): SwarmParticleSpec[] {
 
 interface FloatingReactionsProps {
   reactions: FloatingReaction[];
+  isReactionsMuted: boolean;
+  onToggleMuteReactions: () => void;
   onSendReaction: (emoji: string, label?: string) => void;
 }
 
-export function FloatingReactions({ reactions, onSendReaction }: FloatingReactionsProps) {
+export function FloatingReactions({
+  reactions,
+  isReactionsMuted,
+  onToggleMuteReactions,
+  onSendReaction,
+}: FloatingReactionsProps) {
   const [cooldownActive, setCooldownActive] = useState(false);
   const [poppingEmoji, setPoppingEmoji] = useState<string | null>(null);
   const cooldownTimerRef = useRef<number | null>(null);
@@ -105,7 +113,8 @@ export function FloatingReactions({ reactions, onSendReaction }: FloatingReactio
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
       >
-        {reactions.map((reaction) => {
+        {!isReactionsMuted &&
+          reactions.map((reaction) => {
           const particles = buildSwarmParticles(reaction.id);
           const glowColor = GLOW_BY_EMOJI.get(reaction.emoji) ?? 'rgba(244, 244, 245, 0.25)';
           const labelText = reaction.label
@@ -189,6 +198,37 @@ export function FloatingReactions({ reactions, onSendReaction }: FloatingReactio
               </button>
             );
           })}
+
+          <div className="mx-0.5 h-5 w-px bg-zinc-700/80" />
+
+          <button
+            type="button"
+            onClick={onToggleMuteReactions}
+            data-testid="reactions-mute-btn"
+            aria-pressed={isReactionsMuted}
+            title={
+              isReactionsMuted
+                ? 'Réactiver les émojis des joueurs'
+                : 'Masquer les émojis des joueurs'
+            }
+            aria-label={
+              isReactionsMuted
+                ? 'Réactiver les émojis des joueurs'
+                : 'Masquer les émojis des joueurs'
+            }
+            className={`flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition ${
+              isReactionsMuted
+                ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30'
+                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+            }`}
+          >
+            {isReactionsMuted ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">{isReactionsMuted ? 'Muets' : 'Mute'}</span>
+          </button>
         </div>
       </div>
     </>

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   Check,
+  CircleDot,
   Copy,
   Crosshair,
   LayoutGrid,
@@ -77,6 +78,12 @@ const MINI_GAME_BUTTONS: Array<{
     label: 'Tetris',
     title: 'Ouvrir Tetris Océan',
     icon: (c) => <LayoutGrid className={c} />,
+  },
+  {
+    id: 'roulette',
+    label: 'Roulette',
+    title: 'Ouvrir la Roulette Casino',
+    icon: (c) => <CircleDot className={c} />,
   },
 ];
 
@@ -213,10 +220,10 @@ export function Header({
           )}
         </div>
 
-        {/* Rangée mobile / tablette dédiée aux 4 mini-jeux */}
+        {/* Rangée mobile / tablette dédiée aux mini-jeux */}
         <nav
           aria-label="Mini-jeux mobile"
-          className="flex w-full items-center justify-center gap-1.5 border-t border-zinc-800/70 pt-2 lg:hidden"
+          className="flex w-full flex-wrap items-center justify-center gap-1.5 border-t border-zinc-800/70 pt-2 lg:hidden"
         >
           {renderMiniGameButtons()}
         </nav>
