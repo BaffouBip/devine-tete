@@ -5,7 +5,7 @@ import {
   ROULETTE_SPIN_MS,
 } from './rouletteRules';
 
-export const ROULETTE_CANVAS_SIZE = 184;
+export const ROULETTE_CANVAS_SIZE = 224;
 
 const POCKET_COUNT = EUROPEAN_WHEEL_ORDER.length; // 37
 const POCKET_ARC = (Math.PI * 2) / POCKET_COUNT;
@@ -241,11 +241,11 @@ export class RouletteWheelRenderer {
       ctx.save();
       ctx.rotate(i * POCKET_ARC);
       ctx.fillStyle = isWinner ? '#fef08a' : '#fafafa';
-      ctx.font = '700 6.2px system-ui, -apple-system, sans-serif';
+      ctx.font = '700 6.8px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.rotate(Math.PI / 2);
-      ctx.fillText(String(num), 0, -(pocketOuterR - 8));
+      ctx.fillText(String(num), 0, -(pocketOuterR - 9));
       ctx.restore();
     }
 

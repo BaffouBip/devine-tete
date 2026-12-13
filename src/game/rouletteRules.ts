@@ -28,6 +28,9 @@ const OUTSIDE_KEYS = new Set<string>([
   'DOZEN_1',
   'DOZEN_2',
   'DOZEN_3',
+  'COL_1',
+  'COL_2',
+  'COL_3',
 ]);
 
 export function getPocketColor(n: number): PocketColor {
@@ -46,7 +49,7 @@ export function isValidBetKey(betKey: string): boolean {
 
 export function getBetMultiplier(betKey: string): number {
   if (betKey.startsWith('NUM_')) return 36;
-  if (betKey.startsWith('DOZEN_')) return 3;
+  if (betKey.startsWith('DOZEN_') || betKey.startsWith('COL_')) return 3;
   return 2;
 }
 
@@ -70,6 +73,12 @@ export function formatBetKeyFr(betKey: string): string {
       return '2ème 12';
     case 'DOZEN_3':
       return '3ème 12';
+    case 'COL_1':
+      return '2 à 1 (Bas)';
+    case 'COL_2':
+      return '2 à 1 (Milieu)';
+    case 'COL_3':
+      return '2 à 1 (Haut)';
     default:
       if (betKey.startsWith('NUM_')) {
         return `N° ${betKey.slice(4)}`;
@@ -105,6 +114,12 @@ export function isWinningBet(betKey: string, winningNumber: number): boolean {
       return winningNumber >= 13 && winningNumber <= 24;
     case 'DOZEN_3':
       return winningNumber >= 25 && winningNumber <= 36;
+    case 'COL_1':
+      return winningNumber % 3 === 1;
+    case 'COL_2':
+      return winningNumber % 3 === 2;
+    case 'COL_3':
+      return winningNumber % 3 === 0;
     default:
       return false;
   }
