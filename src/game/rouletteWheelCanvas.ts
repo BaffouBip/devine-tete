@@ -1,4 +1,5 @@
 import type { RoulettePhase } from '../types/game';
+import { soundEffects } from '../utils/soundEffects';
 import {
   EUROPEAN_WHEEL_ORDER,
   getPocketColor,
@@ -9,15 +10,11 @@ export const ROULETTE_CANVAS_SIZE = 224;
 
 const POCKET_COUNT = EUROPEAN_WHEEL_ORDER.length; // 37
 const POCKET_ARC = (Math.PI * 2) / POCKET_COUNT;
+const SETTLE_T = 0.88;
 
 function easeOutCubic(t: number): number {
   const inv = 1 - t;
   return 1 - inv * inv * inv;
-}
-
-function easeOutQuart(t: number): number {
-  const inv = 1 - t;
-  return 1 - inv * inv * inv * inv;
 }
 
 export class RouletteWheelRenderer {
@@ -35,6 +32,7 @@ export class RouletteWheelRenderer {
   private spinDeltaAngle = Math.PI * 2 * 4.35;
   private ballStartAngle = -Math.PI / 2;
   private ballEndAngle = -Math.PI / 2;
+  private lastTickPocket = -1;
 
   private rafId: number | null = null;
   private lastTs = 0;
@@ -73,17 +71,21 @@ export class RouletteWheelRenderer {
       );
       this.spinStartAngle = this.wheelAngle;
       this.spinDeltaAngle = Math.PI * 2 * 4.3 + (winIdx % 5) * 0.14;
-      const finalWheel = this.spinStartAngle + this.spinDeltaAngle;
-      const finalPocketWorld = finalWheel + winIdx * POCKET_ARC;
+      this.lastTickPocket = -1;
 
-      // Bille tournant en sens inverse sur ~6 tours et tombant exactement dans la case gagnante
-      this.ballStartAngle = this.wheelAngle - Math.PI * 0.4;
+      // Angle exact de la case gagnante au moment exact où la bille s'y dépose (t = SETTLE_T)
+      const wheelAtSettle =
+        this.spinStartAngle + easeOutCubic(SETTLE_T) * this.spinDeltaAngle;
+      const targetPocketAtSettle = wheelAtSettle + winIdx * POCKET_ARC;
+
+      // Bille tournant en sens inverse sur ~5 tours complets et arrivant pile dans la case
+      this.ballStartAngle = this.wheelAngle - Math.PI * 0.35;
       const twoPi = Math.PI * 2;
-      const modEnd = ((finalPocketWorld % twoPi) + twoPi) % twoPi;
+      const modEnd = ((targetPocketAtSettle % twoPi) + twoPi) % twoPi;
       const modStart = ((this.ballStartAngle % twoPi) + twoPi) % twoPi;
       let diff = modEnd - modStart;
       if (diff > 0) diff -= twoPi;
-      this.ballEndAngle = this.ballStartAngle + diff - twoPi * 6;
+      this.ballEndAngle = this.ballStartAngle + diff - twoPi * 5;
     } else if (phase !== 'SPINNING') {
       this.spinRoundKey = key;
     }
@@ -141,30 +143,35 @@ export class RouletteWheelRenderer {
       const t = Math.max(0, Math.min(1, 1 - remaining / ROULETTE_SPIN_MS));
 
       this.wheelAngle = this.spinStartAngle + easeOutCubic(t) * this.spinDeltaAngle;
+      const restR = pocketInnerR + (pocketOuterR - pocketInnerR) * 0.45;
 
-      if (t < 0.91 && winIdx >= 0) {
-        const dropStart = 0.58;
-        const dropEnd = 0.91;
-        const bT = easeOutQuart(Math.min(1, t / dropEnd));
-        const targetNow = this.wheelAngle + winIdx * POCKET_ARC;
-        const rawBall = this.ballStartAngle + (this.ballEndAngle - this.ballStartAngle) * bT;
-        const settleBlend = t > 0.78 ? Math.min(1, (t - 0.78) / 0.13) : 0;
-        const twoPi = Math.PI * 2;
-        const delta =
-          ((((targetNow - rawBall) % twoPi) + twoPi * 1.5) % twoPi) - Math.PI * 0.5;
-        ballAngle = rawBall + delta * settleBlend * 0.18;
+      if (t <= SETTLE_T && winIdx >= 0) {
+        const u = Math.max(0, Math.min(1, t / SETTLE_T));
+        ballAngle =
+          this.ballStartAngle +
+          (this.ballEndAngle - this.ballStartAngle) * easeOutCubic(u);
 
-        if (t < dropStart) {
+        // Chute douce vers les cases dès u = 0.60 avec léger rebond amorti, sans téléportation
+        if (u < 0.6) {
           ballRadius = trackR;
         } else {
-          const dProgress = (t - dropStart) / (dropEnd - dropStart);
-          const bounce = Math.abs(Math.sin(dProgress * Math.PI * 2.5)) * (1 - dProgress) * 7;
-          const restR = pocketInnerR + (pocketOuterR - pocketInnerR) * 0.45;
-          ballRadius = trackR + (restR - trackR) * easeOutCubic(dProgress) + bounce;
+          const d = (u - 0.6) / 0.4;
+          const bounce = Math.abs(Math.sin(d * Math.PI * 2.2)) * (1 - d) * 6;
+          ballRadius = trackR + (restR - trackR) * easeOutCubic(d) + bounce;
+        }
+
+        // Petit tic sonore à la traversée des cases en fin de course
+        if (u > 0.62 && u < 0.99) {
+          const relAngle = (((ballAngle - this.wheelAngle) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          const pocketPassed = Math.floor(relAngle / POCKET_ARC);
+          if (pocketPassed !== this.lastTickPocket) {
+            this.lastTickPocket = pocketPassed;
+            soundEffects.playRouletteTick();
+          }
         }
       } else if (winIdx >= 0) {
         ballAngle = this.wheelAngle + winIdx * POCKET_ARC;
-        ballRadius = pocketInnerR + (pocketOuterR - pocketInnerR) * 0.45;
+        ballRadius = restR;
       }
     } else if (this.phase === 'RESULT') {
       this.wheelAngle += dt * 0.22;
