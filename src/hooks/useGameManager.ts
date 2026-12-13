@@ -6,6 +6,8 @@ import { createNetworkService } from '../services/networkService';
 import type { INetworkTransport } from '../services/networkTypes';
 import type {
   AnnouncementEvent,
+  BlackjackActionKind,
+  BlackjackState,
   ChatMessage,
   ClientToHostMessage,
   FloatingReaction,
@@ -14,6 +16,7 @@ import type {
   MiniGameId,
   MiniGameLeaderboards,
   MiniGameScoreEntry,
+  PollState,
   RouletteState,
   SanitizedGameState,
 } from '../types/game';
@@ -65,6 +68,8 @@ export function useGameManager() {
     createEmptyLeaderboards
   );
   const [rouletteState, setRouletteState] = useState<RouletteState | null>(null);
+  const [pollState, setPollState] = useState<PollState | null>(null);
+  const [blackjackState, setBlackjackState] = useState<BlackjackState | null>(null);
   const [isReactionsMuted, setIsReactionsMuted] = useState<boolean>(() => loadReactionsMuted());
   const [isConnecting, setIsConnecting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
@@ -308,6 +313,34 @@ export function useGameManager() {
     }
   }, []);
 
+  const broadcastPollState = useCallback((nextPoll: PollState) => {
+    setPollState(nextPoll);
+    const engine = hostEngineRef.current;
+    const transport = transportRef.current;
+    if (!engine || !transport) return;
+
+    for (const client of engine.getConnectedClients()) {
+      transport.sendToClient(client.connectionId, {
+        type: 'POLL_STATE_SYNC',
+        pollState: nextPoll,
+      });
+    }
+  }, []);
+
+  const broadcastBlackjackState = useCallback((nextBj: BlackjackState) => {
+    setBlackjackState(nextBj);
+    const engine = hostEngineRef.current;
+    const transport = transportRef.current;
+    if (!engine || !transport) return;
+
+    for (const client of engine.getConnectedClients()) {
+      transport.sendToClient(client.connectionId, {
+        type: 'BJ_STATE_SYNC',
+        blackjackState: nextBj,
+      });
+    }
+  }, []);
+
   const broadcastMiniGameLeaderboard = useCallback(
     (gameId: MiniGameId, leaderboard: MiniGameScoreEntry[]) => {
       setMiniGameLeaderboards((prev) => ({
@@ -447,6 +480,8 @@ export function useGameManager() {
       setFloatingReactions([]);
       setMiniGameLeaderboards(createEmptyLeaderboards());
       setRouletteState(null);
+      setPollState(null);
+      setBlackjackState(null);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -497,8 +532,11 @@ export function useGameManager() {
                   chatHistory: activeEngine.getChatHistory(),
                   miniGameLeaderboards: activeEngine.getAllMiniGameLeaderboards(),
                   rouletteState: activeEngine.getRouletteState(),
+                  pollState: activeEngine.getPollState(),
+                  blackjackState: activeEngine.getBlackjackState(),
                 });
                 broadcastStateToAll();
+                broadcastBlackjackState(activeEngine.getBlackjackState());
                 break;
               }
 
@@ -606,10 +644,61 @@ export function useGameManager() {
                 break;
               }
 
+              case 'CREATE_POLL': {
+                const res = activeEngine.createPoll(
+                  message.playerId,
+                  message.question,
+                  message.options,
+                  message.durationSec,
+                  message.imageDataUrl,
+                  message.queueIfBusy
+                );
+                if (res.ok) {
+                  broadcastPollState(activeEngine.getPollState());
+                }
+                break;
+              }
+
+              case 'VOTE_POLL': {
+                if (activeEngine.votePoll(message.playerId, message.pollId, message.optionId)) {
+                  broadcastPollState(activeEngine.getPollState());
+                }
+                break;
+              }
+
+              case 'BJ_PLACE_BET': {
+                if (activeEngine.placeBlackjackBet(message.playerId, message.amount)) {
+                  broadcastBlackjackState(activeEngine.getBlackjackState());
+                }
+                break;
+              }
+
+              case 'BJ_CLEAR_BET': {
+                if (activeEngine.clearBlackjackBet(message.playerId) > 0) {
+                  broadcastBlackjackState(activeEngine.getBlackjackState());
+                }
+                break;
+              }
+
+              case 'BJ_START_NOW': {
+                if (activeEngine.startBlackjackNow(message.playerId)) {
+                  broadcastBlackjackState(activeEngine.getBlackjackState());
+                }
+                break;
+              }
+
+              case 'BJ_ACTION': {
+                if (activeEngine.blackjackAction(message.playerId, message.action)) {
+                  broadcastBlackjackState(activeEngine.getBlackjackState());
+                }
+                break;
+              }
+
               case 'LEAVE_ROOM': {
                 const changed = activeEngine.handlePlayerDisconnected(connectionId);
                 if (changed) {
                   broadcastStateToAll();
+                  broadcastBlackjackState(activeEngine.getBlackjackState());
                   scheduleAutoResultsIfAllResolved();
                 }
                 break;
@@ -630,6 +719,7 @@ export function useGameManager() {
             const changed = activeEngine.handlePlayerDisconnected(connectionId);
             if (changed) {
               broadcastStateToAll();
+              broadcastBlackjackState(activeEngine.getBlackjackState());
               scheduleAutoResultsIfAllResolved();
             }
           },
@@ -646,11 +736,19 @@ export function useGameManager() {
 
         broadcastStateToAll();
         broadcastRouletteState(engine.getRouletteState());
+        broadcastPollState(engine.getPollState());
+        broadcastBlackjackState(engine.getBlackjackState());
         rouletteTickerStopRef.current = createBackgroundInterval(() => {
           const activeEngine = hostEngineRef.current;
           if (!activeEngine) return;
           if (activeEngine.tickRoulette()) {
             broadcastRouletteState(activeEngine.getRouletteState());
+          }
+          if (activeEngine.tickPolls()) {
+            broadcastPollState(activeEngine.getPollState());
+          }
+          if (activeEngine.tickBlackjack()) {
+            broadcastBlackjackState(activeEngine.getBlackjackState());
           }
         }, 250);
         trackEvent('room_created', { room_code: normalizedCode });
@@ -670,8 +768,10 @@ export function useGameManager() {
       }
     },
     [
+      broadcastBlackjackState,
       broadcastChatMessage,
       broadcastMiniGameLeaderboard,
+      broadcastPollState,
       broadcastReaction,
       broadcastRouletteState,
       broadcastStateToAll,
@@ -765,6 +865,12 @@ export function useGameManager() {
                   if (message.rouletteState) {
                     setRouletteState(message.rouletteState);
                   }
+                  if (message.pollState) {
+                    setPollState(message.pollState);
+                  }
+                  if (message.blackjackState) {
+                    setBlackjackState(message.blackjackState);
+                  }
                   applyIncomingState(message.state);
                   finishHandshake({ ok: true });
                   break;
@@ -804,6 +910,16 @@ export function useGameManager() {
                   break;
                 }
 
+                case 'POLL_STATE_SYNC': {
+                  setPollState(message.pollState);
+                  break;
+                }
+
+                case 'BJ_STATE_SYNC': {
+                  setBlackjackState(message.blackjackState);
+                  break;
+                }
+
                 case 'PROPOSAL_ACK': {
                   if (pendingProposalResolverRef.current) {
                     const resolver = pendingProposalResolverRef.current;
@@ -829,6 +945,8 @@ export function useGameManager() {
                   setFloatingReactions([]);
                   setMiniGameLeaderboards(createEmptyLeaderboards());
                   setRouletteState(null);
+                  setPollState(null);
+                  setBlackjackState(null);
                   setHostClosedReason(message.reason);
                   break;
                 }
@@ -919,6 +1037,8 @@ export function useGameManager() {
           setFloatingReactions([]);
           setMiniGameLeaderboards(createEmptyLeaderboards());
           setRouletteState(null);
+          setPollState(null);
+          setBlackjackState(null);
           setHostClosedReason(res.error ?? fallbackReason);
           return;
         }
@@ -949,6 +1069,8 @@ export function useGameManager() {
         setFloatingReactions([]);
         setMiniGameLeaderboards(createEmptyLeaderboards());
         setRouletteState(null);
+        setPollState(null);
+        setBlackjackState(null);
         setHostClosedReason(fallbackReason);
       }
     },
@@ -980,6 +1102,8 @@ export function useGameManager() {
       setFloatingReactions([]);
       setMiniGameLeaderboards(createEmptyLeaderboards());
       setRouletteState(null);
+      setPollState(null);
+      setBlackjackState(null);
       setIsReconnecting(false);
       setErrorMessage(null);
       setHostClosedReason(null);
@@ -1301,6 +1425,146 @@ export function useGameManager() {
     });
   }, [broadcastRouletteState]);
 
+  const createPoll = useCallback(
+    (
+      question: string,
+      options: string[],
+      durationSec: number,
+      imageDataUrl?: string,
+      queueIfBusy = false
+    ): { ok: boolean; reason?: string; queued?: boolean } => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const res = hostEngineRef.current.createPoll(
+          hostEngineRef.current.getHostPlayerId(),
+          question,
+          options,
+          durationSec,
+          imageDataUrl,
+          queueIfBusy
+        );
+        if (res.ok) {
+          broadcastPollState(hostEngineRef.current.getPollState());
+        }
+        return res;
+      }
+
+      if (!transportRef.current?.isConnected()) {
+        return { ok: false, reason: 'Connexion perdue.' };
+      }
+
+      transportRef.current.sendToHost({
+        type: 'CREATE_POLL',
+        playerId: playerIdRef.current,
+        question,
+        options,
+        durationSec,
+        ...(imageDataUrl ? { imageDataUrl } : {}),
+        queueIfBusy,
+      });
+      return { ok: true, queued: queueIfBusy };
+    },
+    [broadcastPollState]
+  );
+
+  const votePoll = useCallback(
+    (pollId: string, optionId: string) => {
+      soundEffects.playVoteTick(true);
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        if (
+          hostEngineRef.current.votePoll(
+            hostEngineRef.current.getHostPlayerId(),
+            pollId,
+            optionId
+          )
+        ) {
+          broadcastPollState(hostEngineRef.current.getPollState());
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'VOTE_POLL',
+        playerId: playerIdRef.current,
+        pollId,
+        optionId,
+      });
+    },
+    [broadcastPollState]
+  );
+
+  const placeBlackjackBet = useCallback(
+    (amount: number): boolean => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        const ok = hostEngineRef.current.placeBlackjackBet(
+          hostEngineRef.current.getHostPlayerId(),
+          amount
+        );
+        if (ok) {
+          broadcastBlackjackState(hostEngineRef.current.getBlackjackState());
+        }
+        return ok;
+      }
+      if (!transportRef.current?.isConnected()) return false;
+      transportRef.current.sendToHost({
+        type: 'BJ_PLACE_BET',
+        playerId: playerIdRef.current,
+        amount,
+      });
+      return true;
+    },
+    [broadcastBlackjackState]
+  );
+
+  const clearBlackjackBet = useCallback(() => {
+    if (roleRef.current === 'host' && hostEngineRef.current) {
+      if (
+        hostEngineRef.current.clearBlackjackBet(hostEngineRef.current.getHostPlayerId()) > 0
+      ) {
+        broadcastBlackjackState(hostEngineRef.current.getBlackjackState());
+      }
+      return;
+    }
+    transportRef.current?.sendToHost({
+      type: 'BJ_CLEAR_BET',
+      playerId: playerIdRef.current,
+    });
+  }, [broadcastBlackjackState]);
+
+  const startBlackjackNow = useCallback(() => {
+    if (roleRef.current === 'host' && hostEngineRef.current) {
+      if (hostEngineRef.current.startBlackjackNow(hostEngineRef.current.getHostPlayerId())) {
+        broadcastBlackjackState(hostEngineRef.current.getBlackjackState());
+      }
+      return;
+    }
+    transportRef.current?.sendToHost({
+      type: 'BJ_START_NOW',
+      playerId: playerIdRef.current,
+    });
+  }, [broadcastBlackjackState]);
+
+  const performBlackjackAction = useCallback(
+    (action: BlackjackActionKind) => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        if (
+          hostEngineRef.current.blackjackAction(
+            hostEngineRef.current.getHostPlayerId(),
+            action
+          )
+        ) {
+          broadcastBlackjackState(hostEngineRef.current.getBlackjackState());
+        }
+        return;
+      }
+      transportRef.current?.sendToHost({
+        type: 'BJ_ACTION',
+        playerId: playerIdRef.current,
+        action,
+      });
+    },
+    [broadcastBlackjackState]
+  );
+
   const leaveRoom = useCallback(() => {
     autoReconnectAbortRef.current = true;
     activeClientCredsRef.current = null;
@@ -1336,6 +1600,8 @@ export function useGameManager() {
     setFloatingReactions([]);
     setMiniGameLeaderboards(createEmptyLeaderboards());
     setRouletteState(null);
+    setPollState(null);
+    setBlackjackState(null);
     setToastEvent(null);
     setErrorMessage(null);
 
@@ -1387,6 +1653,8 @@ export function useGameManager() {
     floatingReactions,
     miniGameLeaderboards,
     rouletteState,
+    pollState,
+    blackjackState,
     isConnecting,
     isReconnecting,
     connectionStatusText,
@@ -1411,6 +1679,12 @@ export function useGameManager() {
     reportMiniGameScore,
     placeRouletteBet,
     clearRouletteBets,
+    createPoll,
+    votePoll,
+    placeBlackjackBet,
+    clearBlackjackBet,
+    startBlackjackNow,
+    performBlackjackAction,
     leaveRoom,
     toggleMute,
     toggleReactionsMute,
