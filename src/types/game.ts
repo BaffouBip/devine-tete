@@ -88,12 +88,21 @@ export interface SanitizedGameState {
   lastEvent: AnnouncementEvent | null;
 }
 
+export type ChatAttachmentKind = 'image' | 'gif' | 'audio';
+
+export interface ChatAttachment {
+  kind: ChatAttachmentKind;
+  url: string;
+  durationSec?: number;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;
   senderPseudo: string;
   avatarColor: string;
   text: string;
+  attachment?: ChatAttachment;
   timestamp: number;
 }
 
@@ -254,6 +263,7 @@ export type ClientToHostMessage =
       type: 'CHAT_MESSAGE';
       playerId: string;
       text: string;
+      attachment?: ChatAttachment;
     }
   | {
       type: 'SEND_REACTION';
