@@ -147,6 +147,77 @@ export interface RouletteState {
   history: number[];
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+  voterIds: string[];
+}
+
+export interface PollItem {
+  id: string;
+  question: string;
+  imageDataUrl?: string;
+  options: PollOption[];
+  authorId: string;
+  authorPseudo: string;
+  durationSec: number;
+  createdAt: number;
+  endsAt: number | null;
+  status: 'ACTIVE' | 'RESULT';
+}
+
+export interface PollState {
+  activePoll: PollItem | null;
+  queueCount: number;
+  queuedQuestions: string[];
+}
+
+export type CardSuit = 'spades' | 'hearts' | 'diamonds' | 'clubs';
+
+export interface PlayingCard {
+  rank: string;
+  suit: CardSuit;
+  hidden?: boolean;
+}
+
+export type BlackjackPhase = 'BETTING' | 'PLAYER_TURNS' | 'DEALER_TURN' | 'RESULT';
+
+export type BlackjackSeatStatus =
+  | 'waiting'
+  | 'betting'
+  | 'playing'
+  | 'stood'
+  | 'blackjack'
+  | 'busted';
+
+export type BlackjackOutcome = 'blackjack' | 'win' | 'push' | 'lose' | null;
+
+export type BlackjackActionKind = 'hit' | 'stand' | 'double';
+
+export interface BlackjackSeat {
+  playerId: string;
+  pseudo: string;
+  bet: number;
+  cards: PlayingCard[];
+  total: number;
+  isSoft: boolean;
+  status: BlackjackSeatStatus;
+  outcome: BlackjackOutcome;
+  payout: number;
+  doubled: boolean;
+}
+
+export interface BlackjackState {
+  roundId: number;
+  phase: BlackjackPhase;
+  phaseEndsAt: number | null;
+  activeTurnPlayerId: string | null;
+  dealerCards: PlayingCard[];
+  dealerTotal: number;
+  seats: BlackjackSeat[];
+  announcement: string | null;
+}
+
 export type ClientToHostMessage =
   | {
       type: 'JOIN_REQUEST';
@@ -207,6 +278,39 @@ export type ClientToHostMessage =
       playerId: string;
     }
   | {
+      type: 'CREATE_POLL';
+      playerId: string;
+      question: string;
+      options: string[];
+      durationSec: number;
+      imageDataUrl?: string;
+      queueIfBusy?: boolean;
+    }
+  | {
+      type: 'VOTE_POLL';
+      playerId: string;
+      pollId: string;
+      optionId: string;
+    }
+  | {
+      type: 'BJ_PLACE_BET';
+      playerId: string;
+      amount: number;
+    }
+  | {
+      type: 'BJ_CLEAR_BET';
+      playerId: string;
+    }
+  | {
+      type: 'BJ_START_NOW';
+      playerId: string;
+    }
+  | {
+      type: 'BJ_ACTION';
+      playerId: string;
+      action: BlackjackActionKind;
+    }
+  | {
       type: 'PING';
       sentAt: number;
     };
@@ -220,6 +324,8 @@ export type HostToClientMessage =
       chatHistory?: ChatMessage[];
       miniGameLeaderboards?: MiniGameLeaderboards;
       rouletteState?: RouletteState;
+      pollState?: PollState;
+      blackjackState?: BlackjackState;
     }
   | {
       type: 'JOIN_REJECTED';
@@ -255,6 +361,14 @@ export type HostToClientMessage =
   | {
       type: 'ROULETTE_STATE_SYNC';
       rouletteState: RouletteState;
+    }
+  | {
+      type: 'POLL_STATE_SYNC';
+      pollState: PollState;
+    }
+  | {
+      type: 'BJ_STATE_SYNC';
+      blackjackState: BlackjackState;
     }
   | {
       type: 'PONG';
