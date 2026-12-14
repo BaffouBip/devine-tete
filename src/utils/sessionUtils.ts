@@ -1,4 +1,4 @@
-import type { GamePhase } from '../types/game';
+import type { GameMode, GamePhase } from '../types/game';
 
 const TAB_ID_KEY = 'devinetete_tab_id';
 const SESSION_KEY = 'devinetete_session';
@@ -10,6 +10,7 @@ export interface StoredSession {
   pseudo: string;
   roomCode: string;
   role: 'host' | 'client';
+  gameMode?: GameMode;
   phase?: GamePhase;
   updatedAt: number;
 }
@@ -62,6 +63,7 @@ export function getStoredSession(): StoredSession | null {
       pseudo: parsed.pseudo,
       roomCode: parsed.roomCode,
       role: parsed.role,
+      gameMode: parsed.gameMode,
       phase: parsed.phase,
       updatedAt: parsed.updatedAt ?? Date.now(),
     };
