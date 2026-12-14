@@ -9,10 +9,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { GamePhase, MiniGameId } from '../types/game';
+import type { GameMode, GamePhase, MiniGameId } from '../types/game';
 
 interface HeaderProps {
   roomCode?: string;
+  gameMode?: GameMode;
   phase?: GamePhase;
   roundNumber?: number;
   isMuted: boolean;
@@ -82,6 +83,7 @@ const MINI_GAME_BUTTONS: Array<{
 
 export function Header({
   roomCode,
+  gameMode,
   phase,
   roundNumber,
   isMuted,
@@ -152,6 +154,11 @@ export function Header({
             <span className="text-base font-bold tracking-tight text-zinc-100 sm:text-lg">
               Devine-Tête
             </span>
+            {roomCode && gameMode === 'undercover' && (
+              <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 text-[11px] font-bold text-zinc-100">
+                Undercover
+              </span>
+            )}
             {roomCode && roundNumber && phase !== 'LOBBY' && (
               <span className="hidden rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs font-medium text-zinc-300 md:inline-block">
                 Manche {roundNumber}

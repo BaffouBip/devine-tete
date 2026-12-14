@@ -395,6 +395,11 @@ export function AdminPanel() {
                       <span className="rounded-full border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-200">
                         {getPhaseLabel(room.phase)}
                       </span>
+                      {room.gameMode === 'undercover' && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-200">
+                          Undercover Manga
+                        </span>
+                      )}
                       <span className="rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-400">
                         Manche {room.roundNumber}
                       </span>

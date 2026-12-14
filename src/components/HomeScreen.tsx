@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  EyeOff,
   HelpCircle,
   Images,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import type { GameMode } from '../types/game';
 import { generateRoomCode, getRoomCodeFromUrl, normalizeRoomCode } from '../utils/roomCode';
 import type { StoredSession } from '../utils/sessionUtils';
 
@@ -20,7 +22,7 @@ interface HomeScreenProps {
   connectionStatusText: string;
   errorMessage: string | null;
   restorableSession: StoredSession | null;
-  onCreateRoom: (pseudo: string, roomCode: string) => Promise<boolean>;
+  onCreateRoom: (pseudo: string, roomCode: string, gameMode: GameMode) => Promise<boolean>;
   onJoinRoom: (pseudo: string, roomCode: string, reconnectPlayerId?: string) => Promise<boolean>;
   onDismissSession: () => void;
   onClearError: () => void;
@@ -41,6 +43,7 @@ export function HomeScreen({
 
   const [pseudo, setPseudo] = useState(defaultPseudo);
   const [createCode, setCreateCode] = useState<string>(() => generateRoomCode());
+  const [selectedMode, setSelectedMode] = useState<GameMode>('qui-est-ce');
   const [joinCode, setJoinCode] = useState<string>(() => urlRoomCode ?? '');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -60,7 +63,7 @@ export function HomeScreen({
   const handleCreateSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isConnecting || !validatePseudo()) return;
-    await onCreateRoom(pseudo, createCode);
+    await onCreateRoom(pseudo, createCode, selectedMode);
   };
 
   const handleJoinSubmit = async (e: FormEvent) => {
@@ -79,7 +82,11 @@ export function HomeScreen({
     setLocalError(null);
     onClearError();
     if (restorableSession.role === 'host') {
-      await onCreateRoom(restorableSession.pseudo, restorableSession.roomCode);
+      await onCreateRoom(
+        restorableSession.pseudo,
+        restorableSession.roomCode,
+        restorableSession.gameMode ?? 'qui-est-ce'
+      );
     } else {
       await onJoinRoom(
         restorableSession.pseudo,
@@ -205,6 +212,45 @@ export function HomeScreen({
               </div>
             </div>
 
+            {/* Choix du jeu : Qui est-ce ? ou Undercover */}
+            <div className="mt-4">
+              <span className="block text-xs font-medium uppercase tracking-wider text-zinc-400">
+                Choix du jeu
+              </span>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isConnecting}
+                  onClick={() => setSelectedMode('qui-est-ce')}
+                  data-testid="mode-btn-qui-est-ce"
+                  aria-pressed={selectedMode === 'qui-est-ce'}
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition sm:text-sm ${
+                    selectedMode === 'qui-est-ce'
+                      ? 'border-zinc-200 bg-zinc-100 text-zinc-950 shadow-sm'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                  }`}
+                >
+                  <Images className="h-4 w-4 shrink-0" />
+                  <span>Qui est-ce ?</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isConnecting}
+                  onClick={() => setSelectedMode('undercover')}
+                  data-testid="mode-btn-undercover"
+                  aria-pressed={selectedMode === 'undercover'}
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition sm:text-sm ${
+                    selectedMode === 'undercover'
+                      ? 'border-zinc-200 bg-zinc-100 text-zinc-950 shadow-sm'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600 hover:text-white'
+                  }`}
+                >
+                  <EyeOff className="h-4 w-4 shrink-0" />
+                  <span>Undercover</span>
+                </button>
+              </div>
+            </div>
+
             <label
               htmlFor="create-room-code-input"
               className="mt-4 block text-xs font-medium uppercase tracking-wider text-zinc-400"
@@ -249,7 +295,9 @@ export function HomeScreen({
               </>
             ) : (
               <>
-                <span>Créer la salle</span>
+                <span>
+                  Créer la salle ({selectedMode === 'undercover' ? 'Undercover' : 'Qui est-ce ?'})
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </>
             )}

@@ -1,21 +1,25 @@
 import { useState } from 'react';
-import { Check, Copy, Crown, Link2, Play, Users } from 'lucide-react';
-import type { PublicPlayerView } from '../types/game';
+import { Check, Copy, Crown, EyeOff, Images, Link2, Play, Users } from 'lucide-react';
+import type { GameMode, PublicPlayerView } from '../types/game';
 import { buildInviteUrl } from '../utils/roomCode';
 
 interface LobbyScreenProps {
   roomCode: string;
+  gameMode: GameMode;
   viewerId: string;
   hostId: string;
   players: PublicPlayerView[];
+  onSetGameMode?: (mode: GameMode) => void;
   onStartGame: () => void;
 }
 
 export function LobbyScreen({
   roomCode,
+  gameMode,
   viewerId,
   hostId,
   players,
+  onSetGameMode,
   onStartGame,
 }: LobbyScreenProps) {
   const [copiedCode, setCopiedCode] = useState(false);
@@ -49,9 +53,62 @@ export function LobbyScreen({
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
       {/* Carte du code de salle */}
       <section className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-6 text-center shadow-2xl sm:p-8">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-300">
-          Salon d&apos;attente
-        </span>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-300">
+            Salon d&apos;attente
+          </span>
+          <span
+            data-testid="lobby-game-mode-badge"
+            className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-800 px-3 py-1 text-xs font-bold text-zinc-100"
+          >
+            {gameMode === 'undercover' ? (
+              <>
+                <EyeOff className="h-3.5 w-3.5" />
+                <span>Undercover Manga</span>
+              </>
+            ) : (
+              <>
+                <Images className="h-3.5 w-3.5" />
+                <span>Qui est-ce ?</span>
+              </>
+            )}
+          </span>
+        </div>
+
+        {isHost && onSetGameMode && (
+          <div className="mt-4 inline-flex rounded-xl border border-zinc-800 bg-zinc-950 p-1">
+            <button
+              type="button"
+              onClick={() => onSetGameMode('qui-est-ce')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                gameMode === 'qui-est-ce'
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Images className="h-3.5 w-3.5" />
+              <span>Qui est-ce ?</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetGameMode('undercover')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                gameMode === 'undercover'
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              <span>Undercover</span>
+            </button>
+          </div>
+        )}
+
+        {gameMode === 'undercover' && (
+          <p className="mx-auto mt-3 max-w-lg text-xs text-zinc-400">
+            105 paires manga avec images • 3 tours de parole (30s/pers.) • 1 min de débat après chaque tour • vote illimité à la fin.
+          </p>
+        )}
 
         <p className="mt-4 text-xs font-semibold uppercase tracking-widest text-zinc-400">
           Clé de la salle
