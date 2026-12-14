@@ -1,3 +1,4 @@
+import { getUndercoverWordImage, UNDERCOVER_MANGA_PAIRS } from '../data/undercoverMangaData';
 import { BlackjackLoopController } from '../game/blackjackLoop';
 import { RouletteLoopController } from '../game/rouletteLoop';
 import type {
@@ -9,6 +10,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   FloatingReaction,
+  GameMode,
   GamePhase,
   MiniGameId,
   MiniGameLeaderboards,
@@ -20,11 +22,29 @@ import type {
   PublicPlayerView,
   RouletteState,
   SanitizedGameState,
+  SanitizedUndercoverState,
   SecretAssignedCard,
   SubmissionProgressView,
   SubmissionStage,
+  UndercoverClueEntry,
+  UndercoverRevealView,
+  UndercoverSubPhase,
+  UndercoverVoteBreakdown,
   VisibleCard,
 } from '../types/game';
+
+const UC_SPEAKING_TURN_MS = 30_000;
+const UC_DISCUSSION_MS = 60_000;
+const UC_TOTAL_SPEAKING_ROUNDS = 3;
+
+function getCryptoRandomFloat(): number {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] / 0x100000000;
+  }
+  return Math.random();
+}
 
 const AVATAR_PALETTE = [
   'from-zinc-600 to-zinc-800',
@@ -109,6 +129,7 @@ function shuffleCrypto<T>(items: T[]): T[] {
  */
 export class HostGameEngine {
   private roomCode: string;
+  private gameMode: GameMode = 'qui-est-ce';
   private phase: GamePhase = 'LOBBY';
   private roundNumber = 1;
   private hostPlayerId: string;
@@ -138,9 +159,34 @@ export class HostGameEngine {
   private activePoll: PollItem | null = null;
   private pollQueue: PollItem[] = [];
 
-  constructor(roomCode: string, hostPlayerId: string, hostPseudo: string) {
+  // État interne Undercover Manga
+  private usedUndercoverPairIds = new Set<number>();
+  private ucImpostorCounts = new Map<string, number>();
+  private ucRecentImpostors: string[] = [];
+  private ucSubPhase: UndercoverSubPhase = 'SPEAKING';
+  private ucSpeakingRound = 1;
+  private ucTurnOrder: string[] = [];
+  private ucSpeakerIndex = 0;
+  private ucSpokenIds = new Set<string>();
+  private ucPhaseEndsAt: number | null = null;
+  private ucCivilWord = '';
+  private ucCivilImageUrl: string | undefined;
+  private ucUndercoverWord = '';
+  private ucUndercoverImageUrl: string | undefined;
+  private ucImpostorId = '';
+  private ucClues: UndercoverClueEntry[] = [];
+  private ucVotes = new Map<string, string>();
+  private ucReveal: UndercoverRevealView | null = null;
+
+  constructor(
+    roomCode: string,
+    hostPlayerId: string,
+    hostPseudo: string,
+    gameMode: GameMode = 'qui-est-ce'
+  ) {
     this.roomCode = roomCode;
     this.hostPlayerId = hostPlayerId;
+    this.gameMode = gameMode;
     this.players.push({
       id: hostPlayerId,
       connectionId: null,
@@ -157,6 +203,23 @@ export class HostGameEngine {
 
   public getRoomCode(): string {
     return this.roomCode;
+  }
+
+  public getGameMode(): GameMode {
+    return this.gameMode;
+  }
+
+  public setGameMode(mode: GameMode): boolean {
+    if (this.phase !== 'LOBBY') return false;
+    if (this.gameMode === mode) return false;
+    this.gameMode = mode;
+    this.emitEvent(
+      'INFO',
+      mode === 'undercover'
+        ? 'Jeu sélectionné : Undercover Manga.'
+        : 'Jeu sélectionné : Qui est-ce ?'
+    );
+    return true;
   }
 
   public getPhase(): GamePhase {
@@ -648,7 +711,11 @@ export class HostGameEngine {
     }
 
     this.roundNumber = 1;
-    this.beginSubmissionPhase();
+    if (this.gameMode === 'undercover') {
+      this.beginUndercoverRound();
+    } else {
+      this.beginSubmissionPhase();
+    }
     return { ok: true };
   }
 
@@ -664,8 +731,323 @@ export class HostGameEngine {
     }
 
     this.roundNumber += 1;
-    this.beginSubmissionPhase();
+    if (this.gameMode === 'undercover') {
+      this.beginUndercoverRound();
+    } else {
+      this.beginSubmissionPhase();
+    }
     return { ok: true };
+  }
+
+  // --- Moteur Undercover Manga ---
+  private pickFairRandomImpostor(connectedIds: string[]): string {
+    const shuffled = shuffleCrypto(connectedIds);
+    const minCount = Math.min(
+      ...shuffled.map((id) => this.ucImpostorCounts.get(id) ?? 0)
+    );
+    const n = this.ucRecentImpostors.length;
+    const last1 = n >= 1 ? this.ucRecentImpostors[n - 1] : null;
+    const last2 = n >= 2 ? this.ucRecentImpostors[n - 2] : null;
+
+    // Tirage pondéré crypto : permet naturellement qu'une même personne soit imposteur
+    // 2 fois de suite (0.90x), tout en freinant les séries de 3 (0.25x) ou gros déséquilibres.
+    const weights = shuffled.map((id) => {
+      let w = 1.0;
+      const count = this.ucImpostorCounts.get(id) ?? 0;
+      if (count - minCount >= 2) w *= 0.4;
+      if (last1 === id && last2 === id) w *= 0.25;
+      else if (last1 === id) w *= 0.9;
+      return w;
+    });
+
+    const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+    let target = getCryptoRandomFloat() * totalWeight;
+    let picked = shuffled[shuffled.length - 1];
+    for (let i = 0; i < shuffled.length; i++) {
+      target -= weights[i];
+      if (target <= 0) {
+        picked = shuffled[i];
+        break;
+      }
+    }
+
+    this.ucImpostorCounts.set(picked, (this.ucImpostorCounts.get(picked) ?? 0) + 1);
+    this.ucRecentImpostors.push(picked);
+    if (this.ucRecentImpostors.length > 30) {
+      this.ucRecentImpostors = this.ucRecentImpostors.slice(-30);
+    }
+    return picked;
+  }
+
+  private beginUndercoverRound(): void {
+    this.players = this.players.filter((p) => p.connected || p.isHost);
+    for (const p of this.players) {
+      p.status = 'guessing';
+      p.foundRank = null;
+      p.foundVotes.clear();
+    }
+
+    let pool = UNDERCOVER_MANGA_PAIRS.filter((pair) => !this.usedUndercoverPairIds.has(pair.id));
+    if (pool.length === 0) {
+      this.usedUndercoverPairIds.clear();
+      pool = UNDERCOVER_MANGA_PAIRS;
+    }
+
+    const chosenPair = pool[getCryptoRandomInt(pool.length)];
+    this.usedUndercoverPairIds.add(chosenPair.id);
+
+    const aIsCivil = getCryptoRandomInt(2) === 0;
+    this.ucCivilWord = aIsCivil ? chosenPair.a : chosenPair.b;
+    this.ucUndercoverWord = aIsCivil ? chosenPair.b : chosenPair.a;
+    this.ucCivilImageUrl = getUndercoverWordImage(this.ucCivilWord);
+    this.ucUndercoverImageUrl = getUndercoverWordImage(this.ucUndercoverWord);
+
+    const connectedIds = this.players.filter((p) => p.connected).map((p) => p.id);
+    this.ucImpostorId = this.pickFairRandomImpostor(connectedIds);
+    this.ucTurnOrder = shuffleCrypto(connectedIds);
+    this.ucSpeakerIndex = 0;
+    this.ucSpeakingRound = 1;
+    this.ucSubPhase = 'SPEAKING';
+    this.ucSpokenIds.clear();
+    this.ucClues = [];
+    this.ucVotes.clear();
+    this.ucReveal = null;
+    this.ucPhaseEndsAt = Date.now() + UC_SPEAKING_TURN_MS;
+
+    this.phase = 'PLAYING';
+    this.emitEvent(
+      'ROUND_STARTED',
+      `Undercover — Manche ${this.roundNumber} lancée ! Regardez votre mot secret.`
+    );
+  }
+
+  private getCurrentUndercoverSpeakerId(): string | null {
+    if (this.ucSubPhase !== 'SPEAKING') return null;
+    const candidateId = this.ucTurnOrder[this.ucSpeakerIndex];
+    if (!candidateId) return null;
+    const p = this.players.find((pl) => pl.id === candidateId && pl.connected);
+    return p ? p.id : null;
+  }
+
+  public advanceUndercoverSpeaker(
+    requesterId: string,
+    rawClue?: string,
+    forceTimeout = false
+  ): boolean {
+    if (
+      this.gameMode !== 'undercover' ||
+      this.phase !== 'PLAYING' ||
+      this.ucSubPhase !== 'SPEAKING'
+    ) {
+      return false;
+    }
+
+    const currentId = this.getCurrentUndercoverSpeakerId();
+    if (!forceTimeout && requesterId !== currentId && requesterId !== this.hostPlayerId) {
+      return false;
+    }
+
+    if (currentId) {
+      this.ucSpokenIds.add(currentId);
+      const cleanClue =
+        typeof rawClue === 'string' ? rawClue.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+      if (cleanClue) {
+        const speaker = this.players.find((p) => p.id === currentId);
+        this.ucClues.push({
+          round: this.ucSpeakingRound,
+          playerId: currentId,
+          pseudo: speaker?.pseudo ?? 'Joueur',
+          clue: cleanClue,
+        });
+      }
+    }
+
+    const connectedSet = new Set(this.players.filter((p) => p.connected).map((p) => p.id));
+    let nextIdx = this.ucSpeakerIndex + 1;
+    while (nextIdx < this.ucTurnOrder.length) {
+      const id = this.ucTurnOrder[nextIdx];
+      if (connectedSet.has(id) && !this.ucSpokenIds.has(id)) {
+        this.ucSpeakerIndex = nextIdx;
+        this.ucPhaseEndsAt = Date.now() + UC_SPEAKING_TURN_MS;
+        return true;
+      }
+      nextIdx += 1;
+    }
+
+    // Fin du tour de parole
+    if (this.ucSpeakingRound < UC_TOTAL_SPEAKING_ROUNDS) {
+      this.ucSubPhase = 'DISCUSSION';
+      this.ucPhaseEndsAt = Date.now() + UC_DISCUSSION_MS;
+      this.emitEvent(
+        'INFO',
+        `Fin du Tour ${this.ucSpeakingRound} ! 1 minute pour discuter.`
+      );
+    } else {
+      this.ucSubPhase = 'VOTING';
+      this.ucPhaseEndsAt = null;
+      this.ucVotes.clear();
+      this.emitEvent(
+        'INFO',
+        'Fin des 3 tours ! Votez pour démasquer l’imposteur (temps illimité).'
+      );
+    }
+    return true;
+  }
+
+  public skipUndercoverDiscussion(requesterId: string, forceTimeout = false): boolean {
+    if (
+      this.gameMode !== 'undercover' ||
+      this.phase !== 'PLAYING' ||
+      this.ucSubPhase !== 'DISCUSSION'
+    ) {
+      return false;
+    }
+    if (!forceTimeout && requesterId !== this.hostPlayerId) {
+      return false;
+    }
+
+    this.ucSpeakingRound += 1;
+    const connectedSet = new Set(this.players.filter((p) => p.connected).map((p) => p.id));
+    const filteredOrder = this.ucTurnOrder.filter((id) => connectedSet.has(id));
+    for (const cid of connectedSet) {
+      if (!filteredOrder.includes(cid)) filteredOrder.push(cid);
+    }
+    // Rotation d'un cran pour varier l'ordre de parole entre les tours
+    this.ucTurnOrder =
+      filteredOrder.length > 1
+        ? [...filteredOrder.slice(1), filteredOrder[0]]
+        : filteredOrder;
+
+    this.ucSpokenIds.clear();
+    this.ucSpeakerIndex = 0;
+    this.ucSubPhase = 'SPEAKING';
+    this.ucPhaseEndsAt = Date.now() + UC_SPEAKING_TURN_MS;
+    this.emitEvent('ROUND_STARTED', `Tour ${this.ucSpeakingRound} / 3 — À vous de parler !`);
+    return true;
+  }
+
+  public castUndercoverVote(voterId: string, targetPlayerId: string): boolean {
+    if (
+      this.gameMode !== 'undercover' ||
+      this.phase !== 'PLAYING' ||
+      this.ucSubPhase !== 'VOTING'
+    ) {
+      return false;
+    }
+    if (voterId === targetPlayerId) return false;
+
+    const connected = this.players.filter((p) => p.connected);
+    const connectedIds = new Set(connected.map((p) => p.id));
+    if (!connectedIds.has(voterId) || !connectedIds.has(targetPlayerId)) {
+      return false;
+    }
+
+    this.ucVotes.set(voterId, targetPlayerId);
+    for (const [vId, tId] of Array.from(this.ucVotes.entries())) {
+      if (!connectedIds.has(vId) || !connectedIds.has(tId)) {
+        this.ucVotes.delete(vId);
+      }
+    }
+
+    if (connected.length >= 2 && this.ucVotes.size >= connected.length) {
+      this.finalizeUndercoverVoting();
+    }
+    return true;
+  }
+
+  public closeUndercoverVoting(requesterId: string): boolean {
+    if (
+      this.gameMode !== 'undercover' ||
+      this.phase !== 'PLAYING' ||
+      this.ucSubPhase !== 'VOTING'
+    ) {
+      return false;
+    }
+    if (requesterId !== this.hostPlayerId || this.ucVotes.size === 0) {
+      return false;
+    }
+    this.finalizeUndercoverVoting();
+    return true;
+  }
+
+  private finalizeUndercoverVoting(): void {
+    const counts = new Map<string, number>();
+    for (const targetId of this.ucVotes.values()) {
+      counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+    }
+
+    let maxVotes = 0;
+    for (const c of counts.values()) {
+      if (c > maxVotes) maxVotes = c;
+    }
+
+    const topTargets = Array.from(counts.entries())
+      .filter(([, c]) => c === maxVotes && maxVotes > 0)
+      .map(([id]) => id);
+
+    const isTie = topTargets.length !== 1;
+    const eliminatedPlayerId = !isTie ? topTargets[0] : null;
+    const eliminatedPseudo = eliminatedPlayerId
+      ? (this.players.find((p) => p.id === eliminatedPlayerId)?.pseudo ?? null)
+      : null;
+
+    const impostorPseudo =
+      this.players.find((p) => p.id === this.ucImpostorId)?.pseudo ?? 'Imposteur';
+    const winner: 'civils' | 'impostor' =
+      eliminatedPlayerId === this.ucImpostorId ? 'civils' : 'impostor';
+
+    const voteBreakdown: UndercoverVoteBreakdown[] = Array.from(this.ucVotes.entries()).map(
+      ([voterId, targetId]) => ({
+        voterId,
+        voterPseudo: this.players.find((p) => p.id === voterId)?.pseudo ?? 'Joueur',
+        targetId,
+        targetPseudo: this.players.find((p) => p.id === targetId)?.pseudo ?? 'Joueur',
+      })
+    );
+
+    this.ucReveal = {
+      civilWord: this.ucCivilWord,
+      civilImageUrl: this.ucCivilImageUrl,
+      undercoverWord: this.ucUndercoverWord,
+      undercoverImageUrl: this.ucUndercoverImageUrl,
+      impostorId: this.ucImpostorId,
+      impostorPseudo,
+      eliminatedPlayerId,
+      eliminatedPseudo,
+      isTie,
+      winner,
+      voteBreakdown,
+    };
+
+    this.ucSubPhase = 'REVEAL';
+    this.ucPhaseEndsAt = null;
+    this.emitEvent(
+      'CARD_FOUND',
+      winner === 'civils'
+        ? `Victoire des Civils ! ${impostorPseudo} était l’imposteur !`
+        : `Victoire de l’Imposteur (${impostorPseudo}) !`
+    );
+  }
+
+  public tickUndercover(now = Date.now()): boolean {
+    if (this.gameMode !== 'undercover' || this.phase !== 'PLAYING') {
+      return false;
+    }
+    if (
+      this.ucSubPhase === 'SPEAKING' &&
+      this.ucPhaseEndsAt !== null &&
+      now >= this.ucPhaseEndsAt
+    ) {
+      return this.advanceUndercoverSpeaker(this.hostPlayerId, undefined, true);
+    }
+    if (
+      this.ucSubPhase === 'DISCUSSION' &&
+      this.ucPhaseEndsAt !== null &&
+      now >= this.ucPhaseEndsAt
+    ) {
+      return this.skipUndercoverDiscussion(this.hostPlayerId, true);
+    }
+    return false;
   }
 
   public submitProposal(
@@ -927,17 +1309,63 @@ export class HostGameEngine {
       };
     });
 
+    const undercoverView = this.buildUndercoverStateForPlayer(viewerId);
+
     return {
       roomCode: this.roomCode,
+      gameMode: this.gameMode,
       phase: this.phase,
       roundNumber: this.roundNumber,
       viewerId,
       hostId: this.hostPlayerId,
       players: publicPlayers,
       submission: this.buildSubmissionView(viewerId),
-      canViewerSurrender: this.canPlayerSurrender(viewerId),
-      canHostEndRound: this.canHostEndRound(),
+      undercover: undercoverView,
+      canViewerSurrender:
+        this.gameMode === 'qui-est-ce' ? this.canPlayerSurrender(viewerId) : false,
+      canHostEndRound:
+        this.gameMode === 'qui-est-ce' ? this.canHostEndRound() : false,
       lastEvent: this.lastEvent,
+    };
+  }
+
+  private buildUndercoverStateForPlayer(viewerId: string): SanitizedUndercoverState | null {
+    if (this.gameMode !== 'undercover' || this.phase !== 'PLAYING') {
+      return null;
+    }
+
+    const isImpostor = viewerId === this.ucImpostorId;
+    const myWord = isImpostor ? this.ucUndercoverWord : this.ucCivilWord;
+    const myWordImageUrl = isImpostor ? this.ucUndercoverImageUrl : this.ucCivilImageUrl;
+    const currentSpeakerId = this.getCurrentUndercoverSpeakerId();
+    const currentSpeakerPseudo = currentSpeakerId
+      ? (this.players.find((p) => p.id === currentSpeakerId)?.pseudo ?? null)
+      : null;
+
+    const votesByVoterId: Record<string, string> = {};
+    for (const [voterId, targetId] of this.ucVotes.entries()) {
+      votesByVoterId[voterId] = targetId;
+    }
+
+    const connectedCount = this.players.filter((p) => p.connected).length;
+
+    return {
+      subPhase: this.ucSubPhase,
+      speakingRound: this.ucSpeakingRound,
+      totalSpeakingRounds: UC_TOTAL_SPEAKING_ROUNDS,
+      turnOrder: [...this.ucTurnOrder],
+      currentSpeakerIndex: this.ucSpeakerIndex,
+      currentSpeakerId,
+      currentSpeakerPseudo,
+      spokenPlayerIds: Array.from(this.ucSpokenIds),
+      phaseEndsAt: this.ucPhaseEndsAt,
+      myWord,
+      myWordImageUrl,
+      clues: [...this.ucClues],
+      votesByVoterId,
+      votedCount: this.ucVotes.size,
+      totalVoters: connectedCount,
+      reveal: this.ucSubPhase === 'REVEAL' ? this.ucReveal : null,
     };
   }
 
@@ -959,6 +1387,18 @@ export class HostGameEngine {
         this.players.filter((other) => other.connected && other.id !== p.id).length
       );
       const secret = this.secretAssignments.get(p.id);
+      const isUcImpostor = p.id === this.ucImpostorId;
+      const ucCard =
+        this.gameMode === 'undercover' && this.phase === 'PLAYING'
+          ? {
+              imageDataUrl:
+                (isUcImpostor ? this.ucUndercoverImageUrl : this.ucCivilImageUrl) || '',
+              label: `${isUcImpostor ? this.ucUndercoverWord : this.ucCivilWord} (${
+                isUcImpostor ? 'IMPOSTEUR' : 'Civil'
+              })`,
+              proposedByPseudo: 'Undercover Manga',
+            }
+          : null;
 
       return {
         id: p.id,
@@ -970,13 +1410,15 @@ export class HostGameEngine {
         foundRank: p.foundRank,
         voteCount: validVotes.length,
         requiredVotes,
-        card: secret
-          ? {
-              imageDataUrl: secret.imageDataUrl,
-              label: secret.label,
-              proposedByPseudo: secret.proposedByPseudo,
-            }
-          : null,
+        card:
+          ucCard ??
+          (secret
+            ? {
+                imageDataUrl: secret.imageDataUrl,
+                label: secret.label,
+                proposedByPseudo: secret.proposedByPseudo,
+              }
+            : null),
       };
     });
 
@@ -984,6 +1426,7 @@ export class HostGameEngine {
 
     return {
       roomCode: this.roomCode,
+      gameMode: this.gameMode,
       phase: this.phase,
       roundNumber: this.roundNumber,
       hostPseudo,
@@ -1246,6 +1689,31 @@ export class HostGameEngine {
     }
 
     if (this.phase === 'PLAYING') {
+      if (this.gameMode === 'undercover') {
+        if (connected.length < 2) {
+          this.phase = 'LOBBY';
+          this.emitEvent(
+            'INFO',
+            'Moins de 2 joueurs actifs : retour automatique au salon.'
+          );
+          return;
+        }
+        if (this.ucSubPhase === 'SPEAKING' && !this.getCurrentUndercoverSpeakerId()) {
+          this.advanceUndercoverSpeaker(this.hostPlayerId, undefined, true);
+        } else if (this.ucSubPhase === 'VOTING') {
+          const connectedIds = new Set(connected.map((p) => p.id));
+          for (const [vId, tId] of Array.from(this.ucVotes.entries())) {
+            if (!connectedIds.has(vId) || !connectedIds.has(tId)) {
+              this.ucVotes.delete(vId);
+            }
+          }
+          if (this.ucVotes.size >= connected.length) {
+            this.finalizeUndercoverVoting();
+          }
+        }
+        return;
+      }
+
       if (connected.length < 2) {
         this.phase = 'RESULTS';
         this.emitEvent(
