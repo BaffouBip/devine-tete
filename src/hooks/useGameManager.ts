@@ -12,6 +12,7 @@ import type {
   ChatMessage,
   ClientToHostMessage,
   FloatingReaction,
+  GameMode,
   GamePhase,
   HostToClientMessage,
   MiniGameId,
@@ -182,6 +183,7 @@ export function useGameManager() {
           pseudo: selfPlayer.pseudo,
           roomCode: nextState.roomCode,
           role: roleRef.current,
+          gameMode: nextState.gameMode,
           phase: nextState.phase,
           updatedAt: Date.now(),
         });
@@ -460,7 +462,11 @@ export function useGameManager() {
   }, [cleanupTransportOnly]);
 
   const createRoom = useCallback(
-    async (rawPseudo: string, rawRoomCode: string): Promise<boolean> => {
+    async (
+      rawPseudo: string,
+      rawRoomCode: string,
+      gameMode: GameMode = 'qui-est-ce'
+    ): Promise<boolean> => {
       const cleanPseudo = rawPseudo.trim().replace(/\s+/g, ' ');
       if (cleanPseudo.length < 2 || cleanPseudo.length > 20) {
         setErrorMessage('Le pseudo doit contenir entre 2 et 20 caractères.');
@@ -496,7 +502,7 @@ export function useGameManager() {
       saveLastPseudo(cleanPseudo);
       setDefaultPseudo(cleanPseudo);
 
-      const engine = new HostGameEngine(normalizedCode, hostPlayerId, cleanPseudo);
+      const engine = new HostGameEngine(normalizedCode, hostPlayerId, cleanPseudo, gameMode);
       hostEngineRef.current = engine;
       const transport = createNetworkService();
       transportRef.current = transport;
@@ -699,6 +705,34 @@ export function useGameManager() {
                 break;
               }
 
+              case 'UC_NEXT_SPEAKER': {
+                if (activeEngine.advanceUndercoverSpeaker(message.playerId, message.clue)) {
+                  broadcastStateToAll();
+                }
+                break;
+              }
+
+              case 'UC_SKIP_DISCUSSION': {
+                if (activeEngine.skipUndercoverDiscussion(message.playerId)) {
+                  broadcastStateToAll();
+                }
+                break;
+              }
+
+              case 'UC_CAST_VOTE': {
+                if (activeEngine.castUndercoverVote(message.playerId, message.targetPlayerId)) {
+                  broadcastStateToAll();
+                }
+                break;
+              }
+
+              case 'UC_CLOSE_VOTING': {
+                if (activeEngine.closeUndercoverVoting(message.playerId)) {
+                  broadcastStateToAll();
+                }
+                break;
+              }
+
               case 'LEAVE_ROOM': {
                 const changed = activeEngine.handlePlayerDisconnected(connectionId);
                 if (changed) {
@@ -754,6 +788,9 @@ export function useGameManager() {
           }
           if (activeEngine.tickBlackjack()) {
             broadcastBlackjackState(activeEngine.getBlackjackState());
+          }
+          if (activeEngine.tickUndercover()) {
+            broadcastStateToAll();
           }
         }, 250);
         trackEvent('room_created', { room_code: normalizedCode });
@@ -1147,6 +1184,16 @@ export function useGameManager() {
     [attemptClientConnectOnce, cleanupTransportOnly, runClientAutoReconnect]
   );
 
+  const setLobbyGameMode = useCallback(
+    (mode: GameMode) => {
+      if (roleRef.current !== 'host' || !hostEngineRef.current) return;
+      if (hostEngineRef.current.setGameMode(mode)) {
+        broadcastStateToAll();
+      }
+    },
+    [broadcastStateToAll]
+  );
+
   const startGame = useCallback(() => {
     const engine = hostEngineRef.current;
     if (!engine) return;
@@ -1311,6 +1358,89 @@ export function useGameManager() {
       playerId: playerIdRef.current,
     });
   }, [broadcastStateToAll, scheduleAutoResultsIfAllResolved]);
+
+  const undercoverNextSpeaker = useCallback(
+    (clue?: string) => {
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        if (
+          hostEngineRef.current.advanceUndercoverSpeaker(
+            hostEngineRef.current.getHostPlayerId(),
+            clue
+          )
+        ) {
+          broadcastStateToAll();
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'UC_NEXT_SPEAKER',
+        playerId: playerIdRef.current,
+        ...(clue ? { clue } : {}),
+      });
+    },
+    [broadcastStateToAll]
+  );
+
+  const undercoverSkipDiscussion = useCallback(() => {
+    if (roleRef.current === 'host' && hostEngineRef.current) {
+      if (
+        hostEngineRef.current.skipUndercoverDiscussion(
+          hostEngineRef.current.getHostPlayerId()
+        )
+      ) {
+        broadcastStateToAll();
+      }
+      return;
+    }
+
+    transportRef.current?.sendToHost({
+      type: 'UC_SKIP_DISCUSSION',
+      playerId: playerIdRef.current,
+    });
+  }, [broadcastStateToAll]);
+
+  const undercoverCastVote = useCallback(
+    (targetPlayerId: string) => {
+      soundEffects.playVoteTick(true);
+      if (roleRef.current === 'host' && hostEngineRef.current) {
+        if (
+          hostEngineRef.current.castUndercoverVote(
+            hostEngineRef.current.getHostPlayerId(),
+            targetPlayerId
+          )
+        ) {
+          broadcastStateToAll();
+        }
+        return;
+      }
+
+      transportRef.current?.sendToHost({
+        type: 'UC_CAST_VOTE',
+        playerId: playerIdRef.current,
+        targetPlayerId,
+      });
+    },
+    [broadcastStateToAll]
+  );
+
+  const undercoverCloseVoting = useCallback(() => {
+    if (roleRef.current === 'host' && hostEngineRef.current) {
+      if (
+        hostEngineRef.current.closeUndercoverVoting(
+          hostEngineRef.current.getHostPlayerId()
+        )
+      ) {
+        broadcastStateToAll();
+      }
+      return;
+    }
+
+    transportRef.current?.sendToHost({
+      type: 'UC_CLOSE_VOTING',
+      playerId: playerIdRef.current,
+    });
+  }, [broadcastStateToAll]);
 
   const sendChatMessage = useCallback(
     (text: string, attachment?: ChatAttachment) => {
@@ -1674,6 +1804,7 @@ export function useGameManager() {
     defaultPseudo,
     createRoom,
     joinRoom,
+    setLobbyGameMode,
     startGame,
     startNewRound,
     endRoundToResults,
@@ -1681,6 +1812,10 @@ export function useGameManager() {
     voteProposal,
     toggleFoundVote,
     surrenderCard,
+    undercoverNextSpeaker,
+    undercoverSkipDiscussion,
+    undercoverCastVote,
+    undercoverCloseVoting,
     sendChatMessage,
     sendReaction,
     reportMiniGameScore,
