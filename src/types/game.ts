@@ -1,5 +1,56 @@
 export type GamePhase = 'HOME' | 'LOBBY' | 'SUBMISSION' | 'PLAYING' | 'RESULTS';
 
+export type GameMode = 'qui-est-ce' | 'undercover';
+
+export type UndercoverSubPhase = 'SPEAKING' | 'DISCUSSION' | 'VOTING' | 'REVEAL';
+
+export interface UndercoverClueEntry {
+  round: number;
+  playerId: string;
+  pseudo: string;
+  clue: string;
+}
+
+export interface UndercoverVoteBreakdown {
+  voterId: string;
+  voterPseudo: string;
+  targetId: string;
+  targetPseudo: string;
+}
+
+export interface UndercoverRevealView {
+  civilWord: string;
+  civilImageUrl?: string;
+  undercoverWord: string;
+  undercoverImageUrl?: string;
+  impostorId: string;
+  impostorPseudo: string;
+  eliminatedPlayerId: string | null;
+  eliminatedPseudo: string | null;
+  isTie: boolean;
+  winner: 'civils' | 'impostor';
+  voteBreakdown: UndercoverVoteBreakdown[];
+}
+
+export interface SanitizedUndercoverState {
+  subPhase: UndercoverSubPhase;
+  speakingRound: number;
+  totalSpeakingRounds: number;
+  turnOrder: string[];
+  currentSpeakerIndex: number;
+  currentSpeakerId: string | null;
+  currentSpeakerPseudo: string | null;
+  spokenPlayerIds: string[];
+  phaseEndsAt: number | null;
+  myWord: string;
+  myWordImageUrl?: string;
+  clues: UndercoverClueEntry[];
+  votesByVoterId: Record<string, string>;
+  votedCount: number;
+  totalVoters: number;
+  reveal: UndercoverRevealView | null;
+}
+
 export type PlayerRoundStatus = 'guessing' | 'found' | 'surrendered';
 
 /**
@@ -77,12 +128,14 @@ export interface AnnouncementEvent {
 
 export interface SanitizedGameState {
   roomCode: string;
+  gameMode: GameMode;
   phase: GamePhase;
   roundNumber: number;
   viewerId: string;
   hostId: string;
   players: PublicPlayerView[];
   submission: SubmissionProgressView | null;
+  undercover: SanitizedUndercoverState | null;
   canViewerSurrender: boolean;
   canHostEndRound: boolean;
   lastEvent: AnnouncementEvent | null;
@@ -321,6 +374,24 @@ export type ClientToHostMessage =
       action: BlackjackActionKind;
     }
   | {
+      type: 'UC_NEXT_SPEAKER';
+      playerId: string;
+      clue?: string;
+    }
+  | {
+      type: 'UC_SKIP_DISCUSSION';
+      playerId: string;
+    }
+  | {
+      type: 'UC_CAST_VOTE';
+      playerId: string;
+      targetPlayerId: string;
+    }
+  | {
+      type: 'UC_CLOSE_VOTING';
+      playerId: string;
+    }
+  | {
       type: 'PING';
       sentAt: number;
     };
@@ -404,6 +475,7 @@ export interface AdminPlayerSnapshot {
 
 export interface AdminRoomSnapshot {
   roomCode: string;
+  gameMode?: GameMode;
   phase: GamePhase;
   roundNumber: number;
   hostPseudo: string;
