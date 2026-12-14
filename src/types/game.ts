@@ -466,11 +466,7 @@ export interface AdminPlayerSnapshot {
   foundRank: number | null;
   voteCount: number;
   requiredVotes: number;
-  card: {
-    imageDataUrl: string;
-    label?: string;
-    proposedByPseudo: string;
-  } | null;
+  hasAssignedCard?: boolean;
 }
 
 export interface AdminRoomSnapshot {
