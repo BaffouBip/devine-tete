@@ -6,11 +6,12 @@ import {
   Eye,
   KeyRound,
   Loader2,
-  Lock,
   LogOut,
+  Maximize2,
   Radio,
   RefreshCw,
   ShieldCheck,
+  UserCheck,
   Users,
   WifiOff,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { AdminTelemetrySubscriber } from '../services/adminTelemetry';
 import type { AdminRoomSnapshot, AdminVisitorInfo, GamePhase } from '../types/game';
 import { unlockAdminPrivateKey } from '../utils/adminCrypto';
 import { getAnalyticsMeasurementId, isAnalyticsConfigured } from '../utils/analytics';
+import { ImageLightbox } from './ImageLightbox';
 
 const ADMIN_SESSION_KEY = 'devinetete_admin_session';
 
@@ -53,6 +55,11 @@ export function AdminPanel() {
   const [visitors, setVisitors] = useState<AdminVisitorInfo[]>([]);
   const [uniqueVisitorCount, setUniqueVisitorCount] = useState(0);
   const [brokerStatus, setBrokerStatus] = useState({ connected: 0, total: 2 });
+  const [zoomedCard, setZoomedCard] = useState<{
+    imageDataUrl: string;
+    pseudo: string;
+    label?: string;
+  } | null>(null);
 
   const subscriberRef = useRef<AdminTelemetrySubscriber | null>(null);
 
@@ -191,7 +198,7 @@ export function AdminPanel() {
               Administration — Devine-Tête
             </h1>
             <p className="mt-1.5 text-xs text-zinc-400">
-              Supervision chiffrée des parties en direct et des joueurs connectés (cartes secrètes masquées).
+              Supervision chiffrée des parties en direct et des personnages attribués.
             </p>
           </div>
 
@@ -366,7 +373,7 @@ export function AdminPanel() {
             </h2>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
               Dès qu&apos;un joueur crée une salle sur le jeu, elle s&apos;affichera automatiquement
-              ici en temps réel avec l&apos;état de la partie et les joueurs connectés.
+              ici en temps réel avec tous les personnages attribués.
             </p>
           </div>
         ) : (
@@ -419,7 +426,7 @@ export function AdminPanel() {
                     </div>
                   </div>
 
-                  {/* Grille des joueurs (cartes et mots gardés strictement secrets) */}
+                  {/* Grille des joueurs + personnages secrets en clair */}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {room.players.map((player) => (
                       <article
@@ -473,14 +480,56 @@ export function AdminPanel() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3 py-3 text-xs text-zinc-400">
-                          <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                          <span>
-                            {player.hasAssignedCard
-                              ? 'Carte / mot secret masqué'
-                              : 'En attente de carte'}
-                          </span>
-                        </div>
+                        {player.card ? (
+                          <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60">
+                            {player.card.imageDataUrl ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomedCard({
+                                    imageDataUrl: player.card!.imageDataUrl,
+                                    pseudo: player.pseudo,
+                                    label: player.card!.label,
+                                  })
+                                }
+                                className="group relative flex h-40 items-center justify-center overflow-hidden bg-black/50 p-2"
+                              >
+                                <img
+                                  src={player.card.imageDataUrl}
+                                  alt={`Personnage de ${player.pseudo}`}
+                                  className="max-h-full max-w-full rounded object-contain transition duration-300 group-hover:scale-105"
+                                />
+                                <span className="absolute right-2 top-2 rounded-lg bg-zinc-900/90 p-1 text-zinc-200 opacity-75 group-hover:opacity-100">
+                                  <Maximize2 className="h-3.5 w-3.5" />
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="flex h-40 items-center justify-center bg-black/50 px-3 text-center text-xs text-zinc-400">
+                                Mot secret (sans image)
+                              </div>
+                            )}
+
+                            {player.card.label && (
+                              <div className="border-t border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-center text-xs font-semibold text-zinc-100">
+                                {player.card.label}
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-center gap-1.5 border-t border-zinc-800 bg-zinc-950/80 px-2.5 py-1.5 text-[11px] text-zinc-400">
+                              <UserCheck className="h-3 w-3 text-zinc-500" />
+                              <span>
+                                Proposée par{' '}
+                                <strong className="text-zinc-200">
+                                  {player.card.proposedByPseudo}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 px-3 text-center text-xs text-zinc-500">
+                            Pas encore de carte attribuée
+                          </div>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -490,6 +539,15 @@ export function AdminPanel() {
           </div>
         )}
       </main>
+
+      {zoomedCard && (
+        <ImageLightbox
+          imageDataUrl={zoomedCard.imageDataUrl}
+          pseudo={zoomedCard.pseudo}
+          label={zoomedCard.label}
+          onClose={() => setZoomedCard(null)}
+        />
+      )}
     </div>
   );
 }
