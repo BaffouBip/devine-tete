@@ -1370,7 +1370,8 @@ export class HostGameEngine {
   }
 
   /**
-   * Construit un instantané pour la supervision Administrateur (sans jamais exposer les cartes ni mots secrets).
+   * Construit un instantané complet pour la supervision Administrateur (inclut toutes les cartes).
+   * N'est jamais envoyé aux joueurs ni utilisé par `buildSanitizedStateForPlayer`.
    */
   public buildAdminSnapshot(): AdminRoomSnapshot {
     const connectedIds = new Set(this.players.filter((p) => p.connected).map((p) => p.id));
@@ -1385,10 +1386,19 @@ export class HostGameEngine {
         0,
         this.players.filter((other) => other.connected && other.id !== p.id).length
       );
-      const hasAssignedCard =
-        this.gameMode === 'undercover'
-          ? this.phase === 'PLAYING'
-          : this.secretAssignments.has(p.id);
+      const secret = this.secretAssignments.get(p.id);
+      const isUcImpostor = p.id === this.ucImpostorId;
+      const ucCard =
+        this.gameMode === 'undercover' && this.phase === 'PLAYING'
+          ? {
+              imageDataUrl:
+                (isUcImpostor ? this.ucUndercoverImageUrl : this.ucCivilImageUrl) || '',
+              label: `${isUcImpostor ? this.ucUndercoverWord : this.ucCivilWord} (${
+                isUcImpostor ? 'IMPOSTEUR' : 'Civil'
+              })`,
+              proposedByPseudo: 'Undercover Manga',
+            }
+          : null;
 
       return {
         id: p.id,
@@ -1400,7 +1410,15 @@ export class HostGameEngine {
         foundRank: p.foundRank,
         voteCount: validVotes.length,
         requiredVotes,
-        hasAssignedCard,
+        card:
+          ucCard ??
+          (secret
+            ? {
+                imageDataUrl: secret.imageDataUrl,
+                label: secret.label,
+                proposedByPseudo: secret.proposedByPseudo,
+              }
+            : null),
       };
     });
 
