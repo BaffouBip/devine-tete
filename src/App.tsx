@@ -16,6 +16,7 @@ import { PollWidget } from './components/PollWidget';
 import { ResultsScreen } from './components/ResultsScreen';
 import { CasinoRouletteSection } from './components/CasinoRouletteSection';
 import { SubmissionScreen } from './components/SubmissionScreen';
+import { UndercoverScreen } from './components/UndercoverScreen';
 import { BlackjackLoopController } from './game/blackjackLoop';
 import { RouletteLoopController } from './game/rouletteLoop';
 import { calculateMiniGameEarnedPoints } from './game/rouletteRules';
@@ -105,6 +106,7 @@ function GameView() {
     defaultPseudo,
     createRoom,
     joinRoom,
+    setLobbyGameMode,
     startGame,
     startNewRound,
     endRoundToResults,
@@ -112,6 +114,10 @@ function GameView() {
     voteProposal,
     toggleFoundVote,
     surrenderCard,
+    undercoverNextSpeaker,
+    undercoverSkipDiscussion,
+    undercoverCastVote,
+    undercoverCloseVoting,
     sendChatMessage,
     sendReaction,
     reportMiniGameScore,
@@ -518,6 +524,7 @@ function GameView() {
     <div className="app-bg-mesh flex min-h-screen flex-col text-zinc-100">
       <Header
         roomCode={gameState?.roomCode}
+        gameMode={gameState?.gameMode}
         phase={gameState?.phase}
         roundNumber={gameState?.roundNumber}
         isMuted={isMuted}
@@ -595,9 +602,11 @@ function GameView() {
         {gameState?.phase === 'LOBBY' && (
           <LobbyScreen
             roomCode={gameState.roomCode}
+            gameMode={gameState.gameMode}
             viewerId={gameState.viewerId}
             hostId={gameState.hostId}
             players={gameState.players}
+            onSetGameMode={setLobbyGameMode}
             onStartGame={startGame}
           />
         )}
@@ -611,7 +620,25 @@ function GameView() {
           />
         )}
 
-        {gameState?.phase === 'PLAYING' && (
+        {gameState?.phase === 'PLAYING' &&
+          gameState.gameMode === 'undercover' &&
+          gameState.undercover && (
+            <UndercoverScreen
+              roomCode={gameState.roomCode}
+              roundNumber={gameState.roundNumber}
+              viewerId={gameState.viewerId}
+              hostId={gameState.hostId}
+              players={gameState.players}
+              undercover={gameState.undercover}
+              onNextSpeaker={undercoverNextSpeaker}
+              onSkipDiscussion={undercoverSkipDiscussion}
+              onCastVote={undercoverCastVote}
+              onCloseVoting={undercoverCloseVoting}
+              onStartNewRound={startNewRound}
+            />
+          )}
+
+        {gameState?.phase === 'PLAYING' && gameState.gameMode !== 'undercover' && (
           <GameBoardScreen
             roomCode={gameState.roomCode}
             roundNumber={gameState.roundNumber}
